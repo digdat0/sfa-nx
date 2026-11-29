@@ -169,7 +169,8 @@ SFA-NX supports the community HD texture pack.
 [Play As Krystal](https://github.com/ThatBranModding/Foxhollow-Play-As-Krystal) by ThatBranModding (MIT)
 lets you play the whole game as Krystal instead of Fox. It works on the Switch, but release builds do not
 include it or any other code mod: Foxhollow code mods run on the Switch only when they are compiled into your
-own SFA-NX build. SFA-NX does not ship the mod's code or its files.
+own SFA-NX build. SFA-NX does not ship the mod's code or its files. A release build ignores the mod's folder
+on the SD card (its voice clips and other files stay off too), so copying it alone changes nothing.
 
 To build it in (see [Building](#building) for the tools):
 

@@ -11,7 +11,7 @@
 //     desktop. And only when enabled: the - menu's Mods tab saves that, and the mod's toggle options, in
 //     mods/<folder>/config.json (mod.json, which an update replaces, is never written). Without a saved
 //     choice, mod.json "enabled" decides (missing = on). A disabled folder's overlay/ and textures/ are
-//     skipped too (sfaModFolderEnabled).
+//     skipped too (sfaModFolderEnabled), and so are those of a code mod this NRO does not have built in.
 //   - symbolAddress looks names up in gSfaSymbolBlob, a fixed-size array in the NRO that
 //     switch/builder/embed-symbols.py fills from the ELF's symbol table after linking (the NRO carries no
 //     symbols). Filling it moves nothing, so the table always matches its build; no extra file.
@@ -623,7 +623,34 @@ extern "C" void sfaModsSetToggle(int i, int t, int on) {
 
 // Whether a mods/<folder> is turned on (config.json, else mod.json "enabled", else on), for the overlay and
 // HD texture loaders (hd_textures_switch.cpp), which run for every folder, code mod or not.
+// A code mod (lib/ folder or mod.json compatibility.abi, as the desktop loader decides) that this NRO does
+// not have built in counts as off: its files are made for its code, e.g. Play As Krystal's overlay/ voice
+// clips would give Fox Krystal's voice in a release build. Folders without code (mods/hd) are unaffected.
 extern "C" int sfaModFolderEnabled(const char* dir) {
     const fs::path path(dir);
-    return folder_enabled(read_json(path / "config.json"), read_json(path / "mod.json")) ? 1 : 0;
+    const nlohmann::json manifest = read_json(path / "mod.json");
+    if (manifest.contains("id") && manifest["id"].is_string()) {
+        std::error_code ec;
+        const auto compat = manifest.find("compatibility");
+        const bool hasCode = fs::is_directory(path / "lib", ec) ||
+                             (compat != manifest.end() && compat->is_object() && compat->contains("abi"));
+        if (hasCode) {
+            // Built in when its mod.json id, folder name or alias names one of the built-in mods (any case).
+            const std::string id = lower(manifest["id"].get<std::string>());
+            const std::string folder = lower(path.filename().string());
+            bool builtIn = false;
+            for (size_t i = 0; i < gSfaStaticModCount && !builtIn; ++i) {
+                const SfaStaticMod& entry = gSfaStaticModsPtr[i];
+                const std::string entryId = lower(entry.id);
+                const std::string alias = entry.alias != nullptr ? lower(entry.alias) : std::string();
+                builtIn = entryId == id || entryId == folder || (!alias.empty() && (alias == id || alias == folder));
+            }
+            if (!builtIn) {
+                pc_log_line("[sfa-nx] mods: %s is a code mod not built into this NRO; its files are skipped",
+                            folder.c_str());
+                return 0;
+            }
+        }
+    }
+    return folder_enabled(read_json(path / "config.json"), manifest) ? 1 : 0;
 }
