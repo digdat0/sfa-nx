@@ -95,6 +95,11 @@
 #include "main/gx_scissor.h"
 
 #include "main/textrender_internal.h"
+#ifdef __SWITCH__
+int sfaTweakAutoSave(void); // SFA-NX Autosave (switch/src/switch_menu.cpp, Gameplay page): no save prompt
+unsigned sfaTweakCrosshairColor(void); // SFA-NX Crosshair Colour (switch_menu.cpp): 0x01RRGGBB, 0 the original
+void sfaDrawTextureSetTint(u32 rgb);   // track/intersect_render.c: solid colour for drawTexture, 0 off
+#endif
 typedef struct HudTrickyInterface
 {
     void* unknown00[8];
@@ -2032,7 +2037,7 @@ void hudDrawStatusBarsAndCounters(int unused1, int unused2, int unused3)
     GXSetScissor(0, 0, 0x280, 0x1e0);
     // SFA-NX: the counters (scarabs, spores, food...) are bottom-right: pinned to the right edge
     fhHudPop();
-    fhHudPush(FH_HUD_RIGHT);
+    fhHudPush(FH_HUD_RIGHT | FH_HUD_BOTTOM);
     if (gTrickyHudShowNearestInfo != 0)
     {
         int c2 = 0, c1 = 0, c0 = 0;
@@ -2464,6 +2469,166 @@ CMenuSection gCMenuSections[] = {
     {gCMenuTrickyAbilities, 0, 0, 0x80009, 0x20000},
     {NULL, 0, 0, 0x0, 0x0},
 };
+
+#ifdef __SWITCH__
+// SFA-NX D-Pad Spells (switch/src/switch_menu.cpp update_play_buttons, left stick press): the staff spells Fox
+// has, in the C-menu's order, and putting one on Y the way the C-menu's Y button does (cMenuRun).
+int sfaGameTextPlain(int textId, char* out, int size); // main/textrender.c: the game's own name for a spell
+#define SFA_SPELL_MAX 8
+static s16 sSfaSpellRows[SFA_SPELL_MAX];   // gCMenuStaffAbilities row of each listed spell
+static s16 sSfaSpellNameIds[SFA_SPELL_MAX]; // text id the cached name below came from, 0 none yet
+static char sSfaSpellNames[SFA_SPELL_MAX][48];
+static int sSfaSpellCount;
+// Used while the game's text bank does not have a name (fonts still loading); in gCMenuStaffAbilities order.
+static const char* const sSfaSpellFallback[7] = {"Fire Blaster", "Freeze Blast", "Disguise", "Ground Quake",
+                                                  "Super Ground Quake", "Open Portal", "Staff Booster"};
+
+// True while the C-menu (item menu) is open or opening / closing: the free camera's right stick press is ignored
+// then, since the right stick is driving the C-menu (switch_menu.cpp update_play_buttons).
+int sfaCMenuBusy(void)
+{
+    return (s8)cMenuOpen != 0 || gCMenuOpenAnim != 0;
+}
+
+// Lists the owned staff spells (ids = their gCMenuStaffAbilities rows, names = the game's text) and which one
+// is on Y.
+// Returns 0, an empty list, while the spells cannot be picked: no player, paused, a cut scene, the C-menu open,
+// the view finder, or the player under scripted control.
+int sfaSpellPadList(short* ids, char (*names)[48], int max, int* yIndex)
+{
+    GameObject* player = Obj_GetPlayerObject();
+    s16* src;
+    int row;
+    int count = 0;
+    int i;
+
+    *yIndex = -1;
+    sSfaSpellCount = 0;
+    if (player == NULL || pauseMenuState != 0 || getCurSeqNo() != 0 || (s8)cMenuOpen != 0 ||
+        (player->objectFlags & GAMEUI_OBJFLAG_PARENT_SLACK) != 0 ||
+        (*gCameraInterface)->getMode() == CAMERA_MODE_VIEWFINDER_RESOURCE_ID)
+    {
+        return 0;
+    }
+    // The same test as cMenuSetItems: owned, and not replaced by its upgrade (Ground Quake by Super Quake)
+    for (src = (s16*)gCMenuStaffAbilities, row = 0; *src > -1 && count < max && count < SFA_SPELL_MAX;
+         src += 8, row++)
+    {
+        if (mainGetBit(src[0]) == 0 || (src[1] >= 0 && mainGetBit(src[1]) != 0))
+        {
+            continue;
+        }
+        if (sSfaSpellNameIds[count] != src[6])
+        {
+            // Look the name up once per slot; retried each frame until the text bank has it
+            if (sfaGameTextPlain(src[6], sSfaSpellNames[count], sizeof(sSfaSpellNames[count])))
+            {
+                sSfaSpellNameIds[count] = src[6];
+            }
+            else
+            {
+                strcpy(sSfaSpellNames[count], row < 7 ? sSfaSpellFallback[row] : "?");
+            }
+        }
+        sSfaSpellRows[count] = (s16)row;
+        ids[count] = (s16)row;  // the menu names the spell by its row (short names, switch_menu.cpp kSpellShort)
+        for (i = 0; i < 47 && sSfaSpellNames[count][i] != 0; i++)
+        {
+            names[count][i] = sSfaSpellNames[count][i];
+        }
+        names[count][i] = 0;
+        if (yButtonState == 1 && yButtonItem == (u16)src[0])
+        {
+            *yIndex = count;
+        }
+        count++;
+    }
+    sSfaSpellCount = count;
+    return count;
+}
+
+// Puts listed spell `index` on Y: the same fields cMenuRun sets when Y is pressed on a staff spell (state 1, the
+// staff section), so Y then casts it and the HUD's Y icon shows it.
+void sfaSpellPadPick(int index)
+{
+    s16* src;
+
+    if (index < 0 || index >= sSfaSpellCount)
+    {
+        return;
+    }
+    src = (s16*)gCMenuStaffAbilities + sSfaSpellRows[index] * 8;
+    if (yButtonState == 1 && yButtonItem == (u16)src[0])
+    {
+        return;  // already on Y
+    }
+    Sfx_PlayFromObject(0, SFXTRIG_menu_spin);
+    yButtonItemTextureId = src[3];
+    yButtonItem = src[0];
+    gYButtonActiveBit = src[2];
+    gYButtonUsedBit = src[1];
+    gYButtonIconAnim = lbl_803DBA84;
+    yButtonState = 1;
+    yButtonItemFlags = gCMenuSections[1].flags;
+}
+
+// SFA-NX D-Pad Tricky (the L3 panel's Tricky page, switch_menu.cpp): Tricky's command id for each D-Pad direction
+// (Up Find, Right Call, Down Flame, Left Stay; the activeGameBit of its gCMenuTrickyAbilities row, as Tricky reads
+// it through isOneOfItemsBeingUsed). Play Ball (id 5) is left out.
+static const s16 sSfaTrickyDirCmd[4] = {1, 0, 4, 3};
+static int sSfaTrickyPending = -1;  // a direction pressed on the panel, sent by cMenuRun next frame; -1 none
+
+// The Tricky page's state: returns a mask by direction (bit d) of the commands Fox has learned, 0 while the
+// commands cannot be given (the same checks as sfaSpellPadList, and Tricky must be with Fox); *usable gets those
+// Tricky can do right now (gTrickyHudItemMask, set by the HUD each frame), the rest are drawn greyed.
+int sfaTrickyPadState(int* usable)
+{
+    GameObject* player = Obj_GetPlayerObject();
+    CMenuItemDef* item;
+    int owned = 0;
+    int d;
+
+    *usable = 0;
+    if (player == NULL || pauseMenuState != 0 || getCurSeqNo() != 0 || (s8)cMenuOpen != 0 ||
+        (player->objectFlags & GAMEUI_OBJFLAG_PARENT_SLACK) != 0 ||
+        (*gCameraInterface)->getMode() == CAMERA_MODE_VIEWFINDER_RESOURCE_ID || getTrickyObject() == NULL ||
+        !mainGetBit(GAMEBIT_Tricky_Usable))
+    {
+        return 0;
+    }
+    for (d = 0; d < 4; d++)
+    {
+        // the command's row: its ownedGameBit is an ability bit (not a gamebit), learned while it is in
+        // gTrickyHudActionMask and usable now while it is in gTrickyHudItemMask (as cMenuSetItems tests them)
+        for (item = gCMenuTrickyAbilities; item->ownedGameBit > -1; item++)
+        {
+            if (item->activeGameBit == sSfaTrickyDirCmd[d])
+            {
+                if (gTrickyHudActionMask != -1 && (gTrickyHudActionMask & item->ownedGameBit) != 0)
+                {
+                    owned |= 1 << d;
+                    if (gTrickyHudItemMask != -1 && (gTrickyHudItemMask & item->ownedGameBit) != 0)
+                    {
+                        *usable |= 1 << d;
+                    }
+                }
+                break;
+            }
+        }
+    }
+    return owned;
+}
+
+// Queues the command in direction `dir` (0 Up .. 3 Left); cMenuRun gives it after it clears gCMenuActivatedId,
+// so Tricky sees it that frame like a Y press.
+void sfaTrickyPadCommand(int dir)
+{
+    if (dir >= 0 && dir < 4)
+    {
+        sSfaTrickyPending = dir;
+    }
+}
+#endif
 
 s16 gTrickyHudIconTextureIds[] = {0x0C81, 0x0C82, 0x0C82, 0x0C85, 0x0C83, 0x0C84};
 
@@ -3807,7 +3972,7 @@ void hudDrawCMenu(int p1, int p2, int p3)
     Camera_UpdateViewMatrices();
     Camera_RebuildProjectionMatrix();
     // SFA-NX: the ring's centre moves with the HUD around it (fhHudMapX, widescreen HUD correction)
-    GXSetViewport(fhHudMapX(sx) - lbl_803E1F34, sy - 240.0f, (f32)(u32)gRenderModeObj->fbWidth,
+    GXSetViewport(fhHudMapX(sx) - lbl_803E1F34, fhHudMapY(sy) - 240.0f, (f32)(u32)gRenderModeObj->fbWidth,
                   (f32)(u32)gRenderModeObj->xfbHeight, 0.0f, 1.0f);
     zero = 0;
     i = zero;
@@ -4046,8 +4211,8 @@ void drawTrickyHudOverlay(int obj, int unused1, int unused2)
         gTrickyHudCachedIconIndex = iconIndex;
         if (gTrickyHudCachedIconTexture != 0)
         {
-            // SFA-NX: Tricky's command icon sits under the top-left panel
-            fhHudPush(FH_HUD_LEFT);
+            // SFA-NX: Tricky's command icon sits under the top-left panel (and moves with it)
+            fhHudPush(FH_HUD_LEFT | FH_HUD_TOP);
             drawTexture((void*)hudTextures[0x1d], 140.0f, 90.0f, 0xff, 0x100);
             drawTexture(gTrickyHudCachedIconTexture, 140.0f, 94.0f, 0xff, 0x80);
             fhHudPop();
@@ -5686,7 +5851,7 @@ void gameUiBeginOverlayView(f32 fov, f32 x, f32 y)
     Camera_UpdateViewMatrices();
     Camera_RebuildProjectionMatrix();
     // SFA-NX: the overlay's centre moves with the HUD around it (fhHudMapX, widescreen HUD correction)
-    GXSetViewport(fhHudMapX(x) - lbl_803E1F34, y - 240.0f, (f32)gRenderModeObj->fbWidth,
+    GXSetViewport(fhHudMapX(x) - lbl_803E1F34, fhHudMapY(y) - 240.0f, (f32)gRenderModeObj->fbWidth,
                   gRenderModeObj->xfbHeight, 0.0f, 1.0f);
 }
 
@@ -6104,6 +6269,18 @@ void pauseMenuUpdate(void)
                     gPauseMenuGridCursor = 1;
                     break;
                 case 5:
+#ifdef __SWITCH__
+                    // SFA-NX Autosave (Mods tab): Save saves at once, without the Yes / No prompt. Same steps
+                    // as answering Yes (state 7 below), with the prompt panel left closed.
+                    if (sfaTweakAutoSave())
+                    {
+                        saveGame_save();
+                        gPauseMenuSaveTextTimer = 0x80;
+                        gPauseMenuOpenVel = -0.1f;
+                        gPauseMenuRingExpand = 0;
+                        break;
+                    }
+#endif
                     pauseMenuState = 7;
                     gPauseMenuGridCursor = 1;
                     break;
@@ -7747,6 +7924,24 @@ void cMenuRun(void)
         gCMenuSelIndex = *cursor;
         gCMenuItemCount = cMenuSetItems(handle, isTricky);
     }
+#ifdef __SWITCH__
+    // SFA-NX D-Pad Tricky: a command picked on the panel goes to Tricky the way a Tricky command on Y does
+    // (cMenuRun's Y path below): only when he can do it now, with his command sound; else the menu's "no" sound.
+    if (sSfaTrickyPending >= 0)
+    {
+        const s16 cmd = sSfaTrickyDirCmd[sSfaTrickyPending];
+        sSfaTrickyPending = -1;
+        if (mainGetBit(GAMEBIT_Tricky_Usable) && (gTrickyHudItemMask & (1 << cmd)))
+        {
+            gCMenuActivatedId = cmd;
+            cMenuPlayTrickyCommandSfx(player);
+        }
+        else
+        {
+            Sfx_PlayFromObject(0, SFXTRIG_noboost);
+        }
+    }
+#endif
 
     switch (yButtonState)
     {
@@ -8301,11 +8496,18 @@ void GameUI_hudDraw(int a, int b, int c)
                 y = sy - scale * (f32)(u32) tex->height;
                 // SFA-NX: the reticle sits on a projected 3D position, so it keeps its own centre (only its width is corrected)
                 fhHudPush(FH_HUD_OWN);
+#ifdef __SWITCH__
+                // SFA-NX Crosshair Colour (- menu, Controls): one solid colour, 0 keeps the texture's own
+                sfaDrawTextureSetTint(sfaTweakCrosshairColor());
+#endif
                 drawTexture(tex, x, y, 0x96, 0x100);
+#ifdef __SWITCH__
+                sfaDrawTextureSetTint(0);  // back to normal for every other drawTexture
+#endif
                 fhHudPop();
             }
             // SFA-NX: health, magic and Tricky's energy are the top-left panel (the counters switch to the right inside)
-            fhHudPush(FH_HUD_LEFT);
+            fhHudPush(FH_HUD_LEFT | FH_HUD_TOP);
             hudDrawStatusBarsAndCounters(a, b, c);
             fhHudPop();
         }
@@ -8313,7 +8515,7 @@ void GameUI_hudDraw(int a, int b, int c)
         if (player != 0)
         {
             // SFA-NX: A/B/Y buttons, their labels and the C-menu ring are the top-right panel
-            fhHudPush(FH_HUD_RIGHT);
+            fhHudPush(FH_HUD_RIGHT | FH_HUD_TOP);
             hudDrawButtons(a, b, c);
             fhHudPop();
             box = gameTextGetBox(0x7c);

@@ -49,6 +49,11 @@
 #include "dolphin/gx/GXTransform.h"
 #include "dolphin/mtx.h"
 #include "main/lightmap_internal.h"
+#ifdef __SWITCH__
+// SFA-NX Rumble Blur (switch/src/switch_menu.cpp Mods tab; timer in main/pad.c).
+int sfaTweakRumbleBlur(void);
+extern f32 gSfaRumbleBlurTimer;
+#endif
 
 u8 colorFilterColor[4] = {0xFF, 0x70, 0x40, 0};
 u8 colorScale = 0xFF;
@@ -662,6 +667,15 @@ void sceneDraw(void) {
     if (CameraShake_IsActive() != 0 || (int)bEnableMotionBlur != 0) {
         renderMotionBlur(gMotionBlurAmount);
     }
+#ifdef __SWITCH__
+    // SFA-NX Rumble Blur (Mods tab): while the game rumbles the controller (main/pad.c timer), blend the last
+    // frame over this one, stronger for a longer rumble and fading as it runs out (alpha 0.3..0.6). Skipped
+    // when the game already draws its own blur this frame.
+    else if (sfaTweakRumbleBlur() && gSfaRumbleBlurTimer > 0.0f) {
+        f32 alpha = (gSfaRumbleBlurTimer + 24.0f) / 80.0f;
+        renderMotionBlur(alpha > 0.6f ? 0.6f : alpha);
+    }
+#endif
     if (getHudHiddenFrameCount() == 0) {
         updateReflectionTextures();
     }

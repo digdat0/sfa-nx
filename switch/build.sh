@@ -4,6 +4,8 @@
 # Each run re-stages Aurora (extern/aurora + switch/patches/aurora-switch-*.patch + deko3d seams)
 # into build-switch/aurora-deko, then configures and builds build-switch/.
 # Output: build-switch/SFA-NX.nro, copied with its .elf to debug/SFA-NX-HHMM.elf.
+# Code mods: SFA_NX_STATIC_MODS="E:/path/to/mod-src;..." switch/build.sh builds Foxhollow code mods into the
+# NRO (switch/src/mod_host_switch.cpp); the setting stays in the CMake cache until changed (set it empty to drop).
 set -e
 cd "$(dirname "$0")/.."
 JOBS="${1:-8}"
@@ -41,7 +43,7 @@ RUN=("$DKP/msys2/usr/bin/env.exe"
      DEVKITPRO=/opt/devkitpro TMPDIR="$T" TMP="$T" TEMP="$T")
 "${RUN[@]}" cmake -S switch -B build-switch -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$(cygpath -u "$PWD")/switch/cmake/SwitchFoxhollow.cmake" \
-    -DCMAKE_BUILD_TYPE=RelWithDebInfo -UCMAKE_NINJA_FORCE_RESPONSE_FILE
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo -UCMAKE_NINJA_FORCE_RESPONSE_FILE     ${SFA_NX_STATIC_MODS+"-DSFA_NX_STATIC_MODS=$SFA_NX_STATIC_MODS"}
 touch switch/src/main_sfa.cpp # boot.txt / stdout.log build stamp = this build
 "${RUN[@]}" cmake --build build-switch --parallel "$JOBS" ${KEEP_GOING:+-- -k 0}
 
@@ -68,6 +70,8 @@ fi
 mkdir -p debug build-switch/sdcard/switch/SFA-NX
 cp build-switch/SFA-NX.elf "debug/SFA-NX-$(date +%H%M).elf"
 cp build-switch/SFA-NX.nro build-switch/sdcard/switch/SFA-NX/
+# The code mods' symbol table is inside the NRO (switch/builder/embed-symbols.py); drop the old file.
+rm -f build-switch/sdcard/switch/SFA-NX/SFA-NX.sym
 rm -f build-switch/sdcard/switch/SFA-NX/initial_dksh_cache.bin build-switch/sdcard/switch/SFA-NX/initial_pipeline_cache.db
 # The shader database beside the NRO (the seed is no longer inside it): players copy both, the game moves it
 # into cache/shaderdb/ at the first start (switch/src/shaderdb_switch.cpp). Its manifest stays in

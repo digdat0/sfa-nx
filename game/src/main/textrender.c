@@ -704,9 +704,10 @@ void textRenderStr(char* str, GameTextBox* win, f32 x, f32 y, f32 lineH, int mod
                 int ih = g->advanceY + (g->height + g->offsetY);
                 GXGetScissor(&scisX, &scisY, &scisW, &scisH);
                 // SFA-NX: the box's clip moves with its text under the widescreen HUD correction (fhHudMapX)
-                gxSetScissorRect(0, 0, (int)fhHudMapX((f32)winBase[126].x), winBase[126].y,
+                // (and fhHudMapY: the HUD Edge Distance moves top / bottom panels' text up / down)
+                gxSetScissorRect(0, 0, (int)fhHudMapX((f32)winBase[126].x), (int)fhHudMapY((f32)winBase[126].y),
                                  (int)(fhHudMapX((f32)(winBase[126].x + winBase[126].width)) + 0.5f),
-                                 winBase[126].y + winBase[126].height);
+                                 (int)fhHudMapY((f32)(winBase[126].y + winBase[126].height)));
                 fx0 = (f32)(winBase[126].x + ((winBase[126].width - iw) >> 1));
                 fx1 = fx0 + iw;
                 fy0 = (f32)(winBase[126].y + ((winBase[126].height - ih) >> 1));
@@ -1013,3 +1014,47 @@ int getControlCharLen(u32 c) {
 
 GameTextSlot* const gGameTextCommandSlots = gGameTextRuntime.commands;
 u32 sSubtitleCtrlCmdScratch[0x240];
+
+#ifdef __SWITCH__
+// SFA-NX: a game text's first string as plain UTF-8, control codes (U+E000..U+F8FF) and their arguments left
+// out, for the D-Pad Spells panel (switch/src/switch_menu.cpp, via dlls/engine/0 sfaSpellPadList), so it shows
+// the game's own spell names in the game's language. Looks the id up in the loaded bank only (gameTextGet would
+// hand back a placeholder for a missing id); 0 when the fonts are not loaded or the bank has no such text.
+int sfaGameTextPlain(int textId, char* out, int size)
+{
+    GameTextDef* def;
+    u8* str;
+    int count;
+    int off = 0;
+    int n = 0;
+    int len;
+    u32 ch;
+
+    out[0] = 0;
+    if (gameTextFonts == NULL || gameTextFonts->status != 2) {
+        return 0;
+    }
+    def = gameTextFonts->entries;
+    for (count = gameTextFonts->entryCount; count != 0 && def->identifier != textId; count--) {
+        def++;
+    }
+    if (count == 0 || def->count == 0 || def->strings == NULL || def->strings[0] == NULL) {
+        return 0;
+    }
+    str = (u8*)def->strings[0];
+    while ((ch = utf8GetNextChar(str + off, &len)) != 0 && len > 0) {
+        if (ch >= 0xE000 && ch <= 0xF8FF) {
+            off += len + ctrlCharLen(ch) * 2;  // the code and its 16-bit arguments
+            continue;
+        }
+        if (n + len >= size) {
+            break;
+        }
+        memcpy(out + n, str + off, len);
+        n += len;
+        off += len;
+    }
+    out[n] = 0;
+    return n > 0;
+}
+#endif

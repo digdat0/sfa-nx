@@ -28,6 +28,16 @@ static int fh_hud_extra_logging(void) { return 1; } /* other builds keep the sta
 #endif
 
 static int sEnabled = 1;
+// HUD Edge Distance level (0 Default, 1 Reduced, 2 Minimal) and how far each level moves a panel, in
+// 640x480 HUD units: sideways for left / right panels, up / down for top / bottom ones. The top-left
+// hearts start 30 units from the left (22.5 after the 3/4 correction) and 31 from the top; the minimap box
+// ends 40 above the bottom. Minimal moves top and bottom panels further (half the gap Reduced leaves), and
+// the bottom-left minimap less far sideways than the other left panels so its D-Pad arrow stays on screen.
+static int sEdgeLevel;
+static const f32 kEdgeX[3] = {0.0f, 10.0f, 18.0f};
+static const f32 kEdgeXMinimap[3] = {0.0f, 10.0f, 12.0f};
+static const f32 kEdgeTop[3] = {0.0f, 10.0f, 25.0f};
+static const f32 kEdgeBottom[3] = {0.0f, 10.0f, 29.0f};
 static int sStack[16];
 static int sDepth;
 // Anchor recorded per queued text command, and how many slots are filled so far this frame.
@@ -46,6 +56,14 @@ void fhHudAspectSetEnabled(int on) {
 
 int fhHudAspectEnabled(void) { return sEnabled; }
 
+void fhHudEdgeSetLevel(int level) {
+  static const char* const kNames[3] = {"default", "reduced", "minimal"};
+  sEdgeLevel = level < 0 ? 0 : level > 2 ? 2 : level;
+  printf("[hud] edge distance: %s\n", kNames[sEdgeLevel]);
+}
+
+int fhHudEdgeLevel(void) { return sEdgeLevel; }
+
 // The frame is 16:9 when the screen style is forced wide (FOXHOLLOW_SCREEN_STYLE), or, when it is not forced,
 // when the game's own Widescreen option is on. The forced case can't use isWidescreen(): map-block init
 // (lightmap_initmapblocks.c) clears every render flag, and only loading a save sets the flag again.
@@ -55,8 +73,35 @@ static int frame_is_wide(void) {
 
 int fhHudAspectActive(void) { return sEnabled && frame_is_wide(); }
 
-// The anchor quads use now: the innermost scope's, none outside every scope.
-static int current_anchor(void) { return sDepth > 0 ? sStack[sDepth - 1] : FH_HUD_NONE; }
+// The innermost scope as pushed (anchor plus FH_HUD_TOP / _BOTTOM flags), none outside every scope.
+static int current_scope(void) { return sDepth > 0 ? sStack[sDepth - 1] : FH_HUD_NONE; }
+// The anchor quads use now: the innermost scope's, without its edge flags.
+static int current_anchor(void) { return current_scope() & FH_HUD_ANCHOR_MASK; }
+
+// HUD Edge Distance offsets of the current scope in HUD units (0 when inactive or at Default): left panels
+// move left, right panels right; top panels up, bottom panels down. Centred and "own" quads never move.
+static f32 edge_dx(void) {
+  const int anchor = current_anchor();
+  if (sEdgeLevel == 0 || !fhHudAspectActive()) {
+    return 0.0f;
+  }
+  if (anchor == FH_HUD_LEFT || anchor == FH_HUD_LEFT_CLIPPED) {
+    // bottom-left = the minimap (gameloop_main.c, 49.c)
+    return (current_scope() & FH_HUD_BOTTOM) != 0 ? -kEdgeXMinimap[sEdgeLevel] : -kEdgeX[sEdgeLevel];
+  }
+  return anchor == FH_HUD_RIGHT ? kEdgeX[sEdgeLevel] : 0.0f;
+}
+
+static f32 edge_dy(void) {
+  const int scope = current_scope();
+  if (sEdgeLevel == 0 || !fhHudAspectActive()) {
+    return 0.0f;
+  }
+  if ((scope & FH_HUD_TOP) != 0) {
+    return -kEdgeTop[sEdgeLevel];
+  }
+  return (scope & FH_HUD_BOTTOM) != 0 ? kEdgeBottom[sEdgeLevel] : 0.0f;
+}
 
 // The anchor change also ends the run of text commands queued under the old anchor, so record it first.
 void fhHudPush(int anchor) {
@@ -122,6 +167,10 @@ void fhHudSetProjection(f32 x0, f32 x1) {
     m[0][j] = FH_HUD_SCALE * hudMatrix[0][j];
   }
   m[0][3] += (1.0f - FH_HUD_SCALE) * f;
+  // HUD Edge Distance: shift the panel by whole HUD units on screen (hudMatrix's own scale, so the shift
+  // does not shrink with the 3/4 correction).
+  m[0][3] += hudMatrix[0][0] * edge_dx();
+  m[1][3] += hudMatrix[1][1] * edge_dy();
   GXSetProjection(m, GX_ORTHOGRAPHIC);
 }
 
@@ -134,14 +183,17 @@ f32 fhHudMapX(f32 x) {
   }
   clip = x / 320.0f - 1.0f;
   clip = FH_HUD_SCALE * clip + (1.0f - FH_HUD_SCALE) * fixed_point(anchor, x);
-  return (clip + 1.0f) * 320.0f;
+  return (clip + 1.0f) * 320.0f + edge_dx();
 }
+
+f32 fhHudMapY(f32 y) { return y + edge_dy(); }
 
 void fhHudScissor(u32 x, u32 y, u32 w, u32 h) {
   const f32 x0 = fhHudMapX((f32)x);
   const f32 x1 = fhHudMapX((f32)(x + w));
   const u32 left = (u32)(x0 + 0.5f);
-  GXSetScissor(left, y, (u32)(x1 + 0.5f) - left, h);
+  const f32 top = fhHudMapY((f32)y);
+  GXSetScissor(left, top > 0.0f ? (u32)(top + 0.5f) : 0u, (u32)(x1 + 0.5f) - left, h);
 }
 
 void fhHudFrameTick(void) {
@@ -168,8 +220,8 @@ void fhHudFrameTick(void) {
 
 // Text commands queued outside any scope are UI text all the same: they get the centre anchor.
 void fhHudTextRecord(int queuedCount) {
-  int anchor = current_anchor();
-  if (anchor == FH_HUD_NONE) {
+  int anchor = current_scope(); // with its edge flags, so text moves with its panel
+  if ((anchor & FH_HUD_ANCHOR_MASK) == FH_HUD_NONE) {
     anchor = FH_HUD_CENTRE;
   }
   if (queuedCount < sTextFilled) {

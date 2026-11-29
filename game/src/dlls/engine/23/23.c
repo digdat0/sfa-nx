@@ -17,6 +17,9 @@
 #include "main/dll/player_status.h"
 #include "main/mapEventTypes.h"
 #include "dolphin/os/OSReboot.h"
+#include "dolphin/os.h"  // SFA-NX Autosave: OSGetTime / OSTicksToSeconds
+#include "main/camera_interface.h"  // SFA-NX Autosave: camera mode
+#include "main/gameloop.h"  // SFA-NX Autosave: gSaveGameEnabled
 #include "main/gamebits.h"
 #include "main/dll/tricky.h"
 #include "main/textrender.h"
@@ -332,8 +335,17 @@ void titleDoLoadSave(void)
     (*gMapEventInterface)->gotoSavegame();
 }
 
+#ifdef __SWITCH__
+int sfaTweakAutoSave(void); // switch/src/switch_menu.cpp (Mods tab)
+// OSGetTime of the last save (any kind), so Autosave waits a minute after one. 0 = none yet.
+static OSTime sSfaLastSaveTime;
+#endif
+
 void saveGame_save(void)
 {
+#ifdef __SWITCH__
+    sSfaLastSaveTime = OSGetTime();
+#endif
     if (gSaveGameData[0x22] == 0)
     {
         memcpy(gSaveGameWorkBuffer, gSaveGameData, 0x564);
@@ -356,6 +368,34 @@ void saveGame_save(void)
     }
     _saveGame((u8)gSaveGameCurrentSlot, gSaveGameWorkBuffer, saveData);
 }
+
+#ifdef __SWITCH__
+// SFA-NX Autosave: called when a map starts loading (main/pi_dolphin.c loadMapAndParent). Saves to the current
+// slot like the pause menu's Save, but not on the title screen (map 0x3f), without a save slot, while saving is
+// off (gSaveGameEnabled 0, or 0xfe / 0xff while a file is being started), during scripted scenes where a save
+// could break them (bike, test of strength, cut scene, talking, title camera modes), or within a minute of the
+// last save (a map and its parent load back to back).
+void sfaAutoSaveAtMapLoad(int mapId)
+{
+    int mode;
+    if (!sfaTweakAutoSave() || mapId == 0x3f || gSaveGameCurrentSlot < 0 || gSaveGameEnabled == 0 ||
+        gSaveGameEnabled >= 0xfe)
+    {
+        return;
+    }
+    if (sSfaLastSaveTime != 0 && OSTicksToSeconds(OSGetTime() - sSfaLastSaveTime) < 60)
+    {
+        return;
+    }
+    mode = (*gCameraInterface)->getMode();
+    if (mode == 0x45 || mode == 0x47 || mode == 0x4c || mode == 0x4d || mode == 0x57)
+    {
+        return;
+    }
+    printf("[save] autosave before map %d (slot %d)\n", mapId, gSaveGameCurrentSlot);
+    saveGame_save();
+}
+#endif
 
 void clearSaveGameLoadingFlag(void)
 {

@@ -2534,6 +2534,17 @@ void hudDrawColored(Texture* obj, int x, int y, u32* color, int scale, int flag)
  * tex stage that further K-multiplies by the texture. Final width and
  * height are 4 * asset_dim * scale >> 8 in screen pixels at z=-8.
  */
+#ifdef __SWITCH__
+// SFA-NX: a solid colour for the next drawTexture calls, 0 for the texture's own colours. Any non-zero
+// value is on and its low 24 bits are 0xRRGGBB (the caller sets bit 24 so black is not 0). Set
+// around the aim crosshair only (dlls/engine/0/0.c, the - menu's Crosshair Colour).
+static u32 sSfaTextureTint;
+void sfaDrawTextureSetTint(u32 rgb)
+{
+    sSfaTextureTint = rgb;
+}
+#endif
+
 void drawTexture(void* obj, f32 sx, f32 sy, int alpha_mod, int scale)
 {
     f32 zero = 0.0f;
@@ -2548,6 +2559,15 @@ void drawTexture(void* obj, f32 sx, f32 sy, int alpha_mod, int scale)
     alpha = (u8)alpha_mod;
     alpha *= gHudTintAlpha;
     c.a = (u8)(alpha >> 8);
+#ifdef __SWITCH__
+    if (sSfaTextureTint != 0)
+    {
+        // SFA-NX: the tint colour goes in K0's colour (its alpha stays the fade above)
+        c.r = (u8)(sSfaTextureTint >> 16);
+        c.g = (u8)(sSfaTextureTint >> 8);
+        c.b = (u8)sSfaTextureTint;
+    }
+#endif
 
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_PNMTXIDX, GX_DIRECT);
@@ -2557,6 +2577,15 @@ void drawTexture(void* obj, f32 sx, f32 sy, int alpha_mod, int scale)
     GXSetTevKAlphaSel(GX_TEVSTAGE0, GX_TEV_KASEL_K0_A);
     GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
     GXSetTevDirect(GX_TEVSTAGE0);
+#ifdef __SWITCH__
+    if (sSfaTextureTint != 0)
+    {
+        // SFA-NX: colour = K0 (the tint) instead of the texture's; the texture's alpha still shapes it
+        GXSetTevKColorSel(GX_TEVSTAGE0, GX_TEV_KCSEL_K0);
+        GXSetTevColorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_KONST);
+    }
+    else
+#endif
     GXSetTevColorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_TEXC);
     GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_TEXA, GX_CA_KONST, GX_CA_ZERO);
     GXSetTevSwapMode(GX_TEVSTAGE0, GX_TEV_SWAP0, GX_TEV_SWAP0);

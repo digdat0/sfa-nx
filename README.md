@@ -35,11 +35,11 @@ happens once.
 
 - **First start:** a pack next to the `.nro` is moved into `cache/shaderdb/` and unpacked. Without one, SFA-NX
   offers to download it (**Download**, **Not now**, or **Don't ask again**).
-- **Updates:** the pack has its own version and is updated separately from the `.nro`. **−** → **Updates** checks
+- **Updates:** the pack has its own version and is updated separately from the `.nro`. **−** → **System** → **Updates** checks
   for both; a new pack is used from the next start.
 - **Your own shaders stay yours.** The pack is added to the shaders your console compiled; an update replaces only
   the pack, never your own (`cache/deko/`, `cache/pipeline_cache_deko.db`).
-- **−** → **Shader Pack** shows the installed version and turns the pack off, for example to test with only your
+- **−** → **System** → **Shader Pack** shows the installed version and turns the pack off, for example to test with only your
   own shaders. Deleting `cache/` costs only slower first loads.
 
 You can help everyone get a smoother first play: after a long session or reaching new areas, share your cache.
@@ -63,48 +63,94 @@ sdmc:/switch/SFA-NX/
 ├── user/                     saves
 ├── logs/                     log files
 └── mods/
-    └── hd/                   HD texture pack (optional, see below)
+    ├── hd/                   HD texture pack (optional, see below)
+    └── krystal/              Play As Krystal (optional, your own build only, see below)
 ```
 
 ## Options menu
 
-Press **−** in game to open the options menu.
+Press **−** in game to open the options menu. It opens on a list of pages: press **A** to open one and **B**
+to go back to the list. While a page is open, **L** / **R** step to the previous / next page. The left stick
+works like the D-Pad.
+
+**Gameplay**
 
 | Option | What it does |
 |---|---|
-| **Show FPS** | Shows the frame rate in the corner of the screen. |
+| **Autosave** | Saves to your current slot whenever a new map starts loading (at most once a minute; not during cut scenes, conversations, the bike or the test of strength). The pause menu's **Save** then saves at once, without the Yes / No prompt. Stored in `switch_menu.ini`, not in the save file. |
+| **Fast Climbing** | Climbs walls and ladders 1.5 times faster. |
+| **Jump Off Wall** | Press **A** while climbing a wall to let go and drop down. |
+| **Fast Run (Hold L)** | Hold **L** to run and swim faster: 125 %, 150 % (default), 175 % or 200 % of the normal top speed, or Off. Not while strafing or in the air. |
+| **Quick Turn (Tap L)** | Tap **L** to turn round on the spot; the camera swings behind Fox. Works standing or running on foot. With Fast Run also on, a press shorter than a fifth of a second is a tap, so the fast run starts after that delay. |
+| **Rumble** | Controller vibration on or off. |
+| **Language** | The game's language (see [Languages](#languages)). Applies at the next start. |
+
+**Controls**
+
+| Option | What it does |
+|---|---|
+| **Button Mapping** | Remaps the controls. **Reset To Defaults** restores the GameCube layout. |
 | **Invert Look** | Flips the vertical stick for the camera, aiming, the Arwing and the CloudRunner flights. |
-| **HD Textures** | Turns the HD texture pack on or off (see [HD textures](#hd-textures)). Applies at the next start. |
+| **Free Camera (Press R Stick)** | Press the right stick to move the camera yourself: the right stick turns it round Fox and raises or lowers it (**Invert Look** flips up / down). Press the right stick again or **B** to hand it back; it swings behind Fox. While it is on, the right stick does not open the item menu and **B** does nothing else. It ends by itself when the game takes the camera (talking, aiming, first person, vehicles, cut scenes). A press while the item menu is open, or while you are pushing the right stick, is left to the item menu. |
+| **D-Pad Spells (Press L Stick)** | Press the left stick to show your staff spells on the D-Pad where the minimap is. Press a direction to put that spell on **Y** (yellow = on **Y** now), then cast it with **Y** as usual. The minimap's own D-Pad icon shows with each spell's short name on its side, in the game's own HUD font: **Boost** up, **Freeze** right, **Quake** down, **Fire** left. Only the spells you have are listed; new ones appear as you get them. Once you have **Disguise** or **Portal**, **R** flips to a second page: **Portal** up, **Freeze** right, **Disguise** down, **Fire** left. Press the left stick a second time for **Tricky's commands** (while he is with you): **Find** up, **Call** right, **Flame** down, **Stay** left. A direction gives him that command at once, with his usual reply; commands he can't do right now are grey. Only the commands he has learned are listed. Press the left stick once more or **B** to close it and bring the minimap back. |
+| **Free Aim** | Staff aiming: the stick moves the cursor and it stays where you leave it, instead of springing back to the centre. Fox turns only while you push toward the side. |
+| **Aim Slowdown (Hold R)** | Staff aiming: hold **Z** (R by default) to move the cursor at about a third of the speed, for precise shots. |
+| **Aim Sensitivity** | Staff aiming cursor speed, 50 % to 200 %. |
+| **Crosshair Colour** | Draws the aiming crosshair in one solid colour (white, red, yellow, green, cyan, blue, pink or black). **Default** keeps the original. |
+| **Freeze Blast Crosshair** | Keeps the crosshair on screen while Freeze Blast is the selected spell (the original shows it only for Fire Blaster). The beam follows the staff, so the crosshair marks about where it goes. |
+
+**Display**
+
+| Option | What it does |
+|---|---|
+| **Show FPS** | Shows the frame rate at the top centre of the screen, as plain text. |
 | **Docked Resolution** | Render size on a TV: 720p, 900p or 1080p. Applies at once. Handheld always renders at 720p. |
 | **Widescreen HUD** | **Corrected** (default) keeps the HUD, icons and menus at their original shape in 16:9; **Stretched** shows them stretched to the screen's width, as the original game does. |
-| **Language** | The game's language (see [Languages](#languages)). Applies at the next start. |
-| **Button Mapping** | Remaps the controls. **Reset To Defaults** restores the GameCube layout. |
+| **HUD Edge Distance** | In 16:9 with the corrected HUD: **Default** keeps the original margins; **Reduced** and **Minimal** move the corner panels (hearts, buttons, minimap, counters) closer to the screen's sides and its top or bottom. Applies at once. |
+| **Minimap Opacity** | How solid the minimap is (box, map, compass, text and its D-Pad icon): 0 % to 100 % in steps of 10. 100 % is the stock look. |
+| **Rumble Blur** | Blurs the picture briefly whenever the game would rumble the controller (explosions, hits, quakes), stronger for longer rumbles. Works with **Rumble** on or off. |
+
+**Mods**
+
+| Option | What it does |
+|---|---|
+| **HD Textures** | Turns the HD texture pack on or off (see [HD textures](#hd-textures)). Applies at the next start. |
+| Code mods | In builds that include them, each installed mod and its options, such as [Play As Krystal](#play-as-krystal). |
+
+**System**
+
+| Option | What it does |
+|---|---|
 | **Shader Pack** | Shows the installed shader pack's version; turns it off or on (see [Shader pack](#shader-pack)). Applies at the next start. |
 | **Updates** | Checks GitHub for a newer release and shader pack (see [Updates](#updates)). |
 | **Extra Logging** | Writes more detail to the log for bug reports (see [Reporting a problem](#reporting-a-problem)). |
 
-Settings are saved at once. When a change needs a restart, a **Restart** row appears at the bottom of the menu.
+The gameplay changes (Autosave, Fast Climbing, Jump Off Wall, the aim and crosshair options, Rumble Blur) are off
+by default and apply at once. Fast Run, Quick Turn, Free Camera and D-Pad Spells are on by default: they use
+Switch buttons the GameCube pad did not have (L and the stick presses), so they do nothing until you press them.
+Each stays off while its button is bound to a game button under **Button Mapping**. Settings are saved at once. When a change needs a restart, a **Restart** row
+appears at the bottom of the menu.
 
 Default controls follow the GameCube layout: ZL / ZR are the L / R triggers and R is Z. You can change them
-under **Button Mapping**.
+under **Controls** → **Button Mapping**.
 
 ## Languages
 
 The PAL disc (GSAP01) contains English, French, German, Italian and Spanish. The game starts in English; to
-change the language, open **−** → **Language**, pick one with **Left** / **Right**, then choose **Restart**. The
+change the language, open **−** → **Gameplay** → **Language**, pick one with **Left** / **Right**, then choose **Restart**. The
 options menu switches to the new language after the restart too. The US (GSAE01) and Japanese (GSAJ01) discs only contain
 their own language, so the option shows "PAL disc only" there.
 
 ## Reporting a problem
 
 SFA-NX writes `logs/log.txt`, which holds the last 10 times you played. If the game crashes or misbehaves,
-turn on **−** → **Extra Logging** (it adds more detail and costs a little speed), play until the problem
+turn on **−** → **System** → **Extra Logging** (it adds more detail and costs a little speed), play until the problem
 happens again, then zip the whole `sdmc:/switch/SFA-NX/logs` folder and attach it to your report. Turn Extra
 Logging off again afterwards.
 
 ## Updates
 
-Open **−** → **Updates** and press **A** to check GitHub for a newer release and a newer shader pack. If either
+Open **−** → **System** → **Updates** and press **A** to check GitHub for a newer release and a newer shader pack. If either
 is available, press **A** to download it, then **A** again to restart into the new version. Your saves,
 settings, mods and your own shaders are kept. The console needs an internet connection.
 
@@ -115,8 +161,44 @@ SFA-NX supports the community HD texture pack.
 1. Download the pack from [GameBanana](https://gamebanana.com/mods/151176).
 2. Open the `GSA` folder inside the download and copy everything in it (`Bosses`, `Cape Claw`, ...) into
    `sdmc:/switch/SFA-NX/mods/hd/`.
-3. HD textures are on by default. You can turn them off with **−** → **HD Textures**; the change applies at
+3. HD textures are on by default. You can turn them off with **−** → **Mods** → **HD Textures**; the change applies at
    the next start.
+
+## Play As Krystal
+
+[Play As Krystal](https://github.com/ThatBranModding/Foxhollow-Play-As-Krystal) by ThatBranModding (MIT)
+lets you play the whole game as Krystal instead of Fox. It works on the Switch, but release builds do not
+include it or any other code mod: Foxhollow code mods run on the Switch only when they are compiled into your
+own SFA-NX build. SFA-NX does not ship the mod's code or its files.
+
+To build it in (see [Building](#building) for the tools):
+
+1. Get the mod's source:
+   ```sh
+   git clone https://github.com/ThatBranModding/Foxhollow-Play-As-Krystal /e/src/krystal
+   ```
+2. Build SFA-NX with the mod in it. Give the folder as a Git Bash path (`/e/...`, not `E:\...`); `=krystal`
+   is the short folder name the mod also answers to on the SD card:
+   ```sh
+   SFA_NX_STATIC_MODS="/e/src/krystal=krystal" ./switch/build.sh
+   ```
+   The setting is remembered for later builds; build once with `SFA_NX_STATIC_MODS=""` to leave the mod out
+   again. The new `SFA-NX.nro` is in `build-switch/sdcard/switch/SFA-NX/`: copy it to the Switch over the
+   release one.
+
+Then on the Switch:
+
+1. Copy the mod's folder (the one you cloned, or the mod's own release download; it holds `mod.json`,
+   `assets/` and `overlay/`) into `sdmc:/switch/SFA-NX/mods/`. The
+   folder's name does not matter (SFA-NX finds the mod by the id in its `mod.json`); `mods/krystal/` is the
+   usual one. Without the folder the mod stays off and its rows are not shown on the **Mods** page.
+2. Open **−**, then the **Mods** page.
+   - **Play As Krystal** turns the mod on or off. This applies at the **next start**: choose the **Restart**
+     row that appears. Switching between Krystal and Fox during play is not supported.
+   - **Show Fox Backpack** (only while Krystal is on) applies at once.
+
+Your choices are saved in `config.json` in the mod's folder; the mod's `mod.json` is never changed, so you can update
+the mod by copying a new version over the folder.
 
 ## Building
 
@@ -151,6 +233,9 @@ SFA-NX is built on the work of these projects and people:
   deko3d renderer and Switch platform layer (MIT and MPL-2.0, see [switch/deko/THIRD_PARTY.md](switch/deko/THIRD_PARTY.md)).
 - [borealis](https://github.com/encounter/borealis), MusyX and
   [nlohmann/json](https://github.com/nlohmann/json).
+- [SFA-Amethyst](https://github.com/RenaKunisaki/SFA-Amethyst) by RenaKunisaki: we tried to port the Amethyst
+  Edition to SFA-NX but could not make it compatible. Some of the improvements in the options menu were inspired
+  by it; no Amethyst code is used.
 - The authors of the [Star Fox Adventures HD texture pack](https://gamebanana.com/mods/151176).
 - [Zeedif](https://www.steamgriddb.com/profile/76561198108269802): the app icon, from
   [SteamGridDB](https://www.steamgriddb.com/grid/693481).

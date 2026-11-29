@@ -127,6 +127,11 @@ u16 gPadPrevTriggers[4];
 u32 gPadResetMask;
 f32 gRumbleTimer;
 u8 rumbleEnabled;
+#ifdef __SWITCH__
+// SFA-NX Rumble Blur (Mods tab): frames of rumble the game asked for, counted even while rumble itself is
+// off (gRumbleTimer only runs while it is on), so main/lightmap.c can blur the picture for as long.
+f32 gSfaRumbleBlurTimer;
+#endif
 u8 joypadDisabled;
 
 void stopRumble2(void) {
@@ -144,6 +149,12 @@ void stopRumble(void) {
 }
 
 void doRumble(f32 duration) {
+#ifdef __SWITCH__
+    // Rumble Blur: the same request, kept whether or not the motor may run.
+    if (getGameState() == 1 && duration > gSfaRumbleBlurTimer) {
+        gSfaRumbleBlurTimer = duration;
+    }
+#endif
     if (rumbleEnabled != 0 && getGameState() == 1) {
         f32 rumbleTimer;
 
@@ -357,6 +368,15 @@ void padUpdate(void) {
     fhInputTraceReplay(readPad);
     PADClamp(readPad);
     fhInputTraceRecord(readPad);
+#ifdef __SWITCH__
+    // Rumble Blur's timer runs down like gRumbleTimer, but always.
+    if (gSfaRumbleBlurTimer > 0.0f) {
+        gSfaRumbleBlurTimer = gSfaRumbleBlurTimer - timeDelta;
+        if (gSfaRumbleBlurTimer < 0.0f) {
+            gSfaRumbleBlurTimer = 0.0f;
+        }
+    }
+#endif
     if (rumbleEnabled != 0) {
         if (gRumbleTimer > 0.0f) {
             gRumbleTimer = gRumbleTimer - timeDelta;

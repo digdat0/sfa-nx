@@ -12,9 +12,8 @@ extern "C" void pc_log_line(const char* fmt, ...) {
     std::printf("%s\n", buf);
 }
 
-// Foxhollow mods patch game functions at run time (-fpatchable-function-entry + writable code).
-// Switch code pages are read-only to homebrew without JIT mappings, so mods are off on Switch.
-extern "C" void fhModsUpdate(void) {}
+// Mod UI windows (fhModsDraw) need Foxhollow's desktop UI layer, which Switch does not have. Code mods and
+// their per-frame update run through switch/src/mod_host_switch.cpp.
 extern "C" void fhModsDraw(void) {}
 
 // Desktop crash handler (borealis) is replaced on Switch by Atmosphère's crash reports and the

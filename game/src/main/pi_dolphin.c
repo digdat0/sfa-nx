@@ -1063,8 +1063,16 @@ void mapLoadDataFiles(int mapIdx) {
     mapLoadDataFile(mapIdx, MLDF_FILEID_ANIMCURV_BIN_A);
 }
 
+#ifdef __SWITCH__
+void sfaAutoSaveAtMapLoad(int mapId); // dlls/engine/23/23.c
+#endif
+
 int loadMapAndParent(int mapId) {
     fhNoteMapLoaded(mapId);
+#ifdef __SWITCH__
+    // SFA-NX Autosave (Mods tab): save as a new map starts loading (crossing a map boundary).
+    sfaAutoSaveAtMapLoad(mapId);
+#endif
     int idx;
     int parent;
     if (mapId >= 0x4b) {

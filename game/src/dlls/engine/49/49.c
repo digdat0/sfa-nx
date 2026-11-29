@@ -9,6 +9,11 @@
 #include "main/model.h"
 #include "main/objprint_render.h"
 #include "fh_hud_aspect.h" // SFA-NX: widescreen HUD correction for the minimap box (fhHudScissor, clipped anchor)
+#ifdef __SWITCH__
+#include "main/gametext_show_str.h" // SFA-NX: gameTextShowStr for the D-Pad Spells names
+int sfaMinimapOpacity(void); // SFA-NX: the menu's Minimap Opacity in percent (switch_menu.cpp)
+void sfaSpellPadLabels(const char* names[4], int* yellowDir, int* greyMask, int* page); // SFA-NX: D-Pad Spells (switch_menu.cpp)
+#endif
 #include "main/gamebits.h"
 #include "dolphin/gx/GXCull.h"
 #include "main/pad.h"
@@ -408,6 +413,18 @@ int Minimap_update(void) {
                 gMinimapBoxWidth -= framesThisStep * 8;
                 gMinimapBoxWidth = (gMinimapBoxWidth > boxTargetWidth) ? gMinimapBoxWidth : boxTargetWidth;
             }
+#ifdef __SWITCH__
+            /* SFA-NX Minimap Opacity: draw the box, map, compass, text and D-Pad icon with the three alphas scaled
+             * by the menu setting (percent); the real values are put back after drawing so the fades still work. */
+            s16 sfaFadeKeep = gMinimapFadeAlpha, sfaContentKeep = gMinimapContentAlpha;
+            s16 sfaNameKeep = gMinimapAreaNameAlpha;
+            {
+                int pct = sfaMinimapOpacity();
+                gMinimapFadeAlpha = (s16)(gMinimapFadeAlpha * pct / 100);
+                gMinimapContentAlpha = (s16)(gMinimapContentAlpha * pct / 100);
+                gMinimapAreaNameAlpha = (s16)(gMinimapAreaNameAlpha * pct / 100);
+            }
+#endif
             box->clipWidth = (u16)(gMinimapBoxWidth - 8);
             gMinimapBoxY = 0x1b8 - gMinimapBoxHeight;
             box->y = gMinimapBoxY;
@@ -416,7 +433,7 @@ int Minimap_update(void) {
             /* SFA-NX widescreen HUD: the map is clipped to its box. The raw scissor stayed 4/3 too wide while the
              * box shrank, and a zoomed-in map (wider than 600 px) skipped the correction as a "full-width layer",
              * so it spilled out of the box. Correct both until the scissor reset below. */
-            fhHudPush(FH_HUD_LEFT_CLIPPED);
+            fhHudPush(FH_HUD_LEFT_CLIPPED | FH_HUD_BOTTOM);
             fhHudScissor(0x32, gMinimapBoxY, gMinimapBoxWidth, gMinimapBoxHeight);
 #else
             GXSetScissor(0x32, gMinimapBoxY, gMinimapBoxWidth, gMinimapBoxHeight);
@@ -611,6 +628,12 @@ int Minimap_update(void) {
                     hudDrawTriangle(68.0f, xl, 68.0f, xr, 74.0f, xc, compassColor.channels);
                 }
             }
+#ifdef __SWITCH__
+            /* SFA-NX Minimap Opacity: the real alphas back for next frame's fades */
+            gMinimapFadeAlpha = sfaFadeKeep;
+            gMinimapContentAlpha = sfaContentKeep;
+            gMinimapAreaNameAlpha = sfaNameKeep;
+#endif
         }
     }
     return 0;
@@ -939,3 +962,79 @@ MinimapResourceDescriptor Minimap_funcs = {
     {{0, 0, 0, OBJECT_DESCRIPTOR_FLAGS_5_SLOTS}, Minimap_acquire, Minimap_release},
     {NULL, Minimap_frameStart, Minimap_update, NULL},
 };
+
+#ifdef __SWITCH__
+/* SFA-NX D-Pad Spells (switch/src/switch_menu.cpp), called from gameloop_main.c in the minimap's left / bottom HUD
+ * scope while the panel is open and the minimap is not run. Draws the minimap's own D-Pad icon
+ * (MINIMAP_TEXTURE_COMPASS) at 1.5x and each spell's short name on its side in the game's HUD font (charset 3,
+ * the minimap's): Up centred above, Right after it, Down centred below, Left ending at it. The spell on Y is
+ * yellow, a Tricky command he cannot do right now grey; "R 1/2" or "R 2/2" sits at the lower right when there are two pages. All in 640x480 HUD units, so the
+ * widescreen HUD mapping places it like the minimap. */
+void sfaMinimapDrawSpellPad(void) {
+    const char* names[4];
+    f32 w[4];
+    f32 h = 0.0f;
+    f32 px[4], py[4];
+    const f32 size = 48.0f; /* the 32-unit icon at scale 0x180 / 256 */
+    const f32 gap = 4.0f;   /* between the icon and a name */
+    f32 x, y;
+    int yellow, grey, page, d, prevCharset;
+    char hint[8];
+
+    sfaSpellPadLabels(names, &yellow, &grey, &page);
+    prevCharset = gameTextGetCharset();
+    gameTextSetCharset(3, 3);
+    for (d = 0; d < 4; ++d) {
+        w[d] = 0.0f;
+        if (names[d] != NULL) {
+            f32 lineH = 0.0f;
+            gameTextMeasureString((u8*)names[d], 1.0f, &w[d], NULL, NULL, &lineH, -1);
+            h = (lineH > h) ? lineH : h;
+        }
+    }
+    if (h <= 0.0f) {
+        h = 14.0f;
+    }
+    /* The icon: its left edge after the Left name (from the minimap box's left edge, 40); its bottom one name
+     * row above the minimap box's bottom (440), leaving room for the Down name. Fire is the Left spell on both
+     * pages, so the icon keeps its place on a page flip. */
+    x = 40.0f + ((w[3] > 0.0f) ? w[3] + gap : 0.0f);
+    y = 440.0f - h - gap - size;
+    if (gMinimapCompassTexture != NULL) {
+        GXSetScissor(0, 0, 0x280, 0x1e0);
+        drawTexture(gMinimapCompassTexture, x, y, 0xff, 0x180);
+    }
+    px[0] = x + 0.5f * (size - w[0]);
+    py[0] = y - gap - h;
+    px[1] = x + size + gap;
+    py[1] = y + 0.5f * (size - h);
+    px[2] = x + 0.5f * (size - w[2]);
+    py[2] = y + size + gap;
+    px[3] = x - gap - w[3];
+    py[3] = py[1];
+    for (d = 0; d < 4; ++d) {
+        if (names[d] == NULL) {
+            continue;
+        }
+        /* a dark copy one unit down-right first, so the name reads over bright scenery */
+        gameTextSetColor(0, 0, 0, 0xc0);
+        gameTextShowStr((char*)names[d], 0x93, (int)px[d] + 1, (int)py[d] + 1);
+        if (d == yellow) {
+            gameTextSetColor(0xff, 0xdc, 0x3c, 0xff);
+        } else if (grey & (1 << d)) {
+            gameTextSetColor(0x8c, 0x8c, 0x96, 0xff); /* a Tricky command he cannot do right now */
+        } else {
+            gameTextSetColor(0xff, 0xff, 0xff, 0xff);
+        }
+        gameTextShowStr((char*)names[d], 0x93, (int)px[d], (int)py[d]);
+    }
+    if (page != 0) {
+        sprintf(hint, "R %d/2", page);
+        gameTextSetColor(0, 0, 0, 0xc0);
+        gameTextShowStr(hint, 0x93, (int)(x + size + gap) + 1, (int)py[2] + 1);
+        gameTextSetColor(0xc8, 0xc8, 0xd2, 0xff);
+        gameTextShowStr(hint, 0x93, (int)(x + size + gap), (int)py[2]);
+    }
+    gameTextSetCharset(prevCharset, 3);
+}
+#endif

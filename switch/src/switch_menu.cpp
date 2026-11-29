@@ -1,7 +1,15 @@
 // SFA-NX's - (minus) menu, drawn with Aurora's Dear ImGui draw lists in the style of the game's own menus
-// (see "menu look" below). Two tabs, switched with L / R:
-//   Game:  Show FPS, Invert Look, HD Textures, Docked Resolution, Widescreen HUD, Language, Button Mapping,
-//          Shader Pack, Updates.
+// (see "menu look" below). It opens on a list of pages; A enters one, B goes back to the list (and closes the
+// menu from the list), L / R step to the previous / next page while one is open:
+//   Gameplay: Autosave, Fast Climbing, Jump Off Wall, Rumble, Language.
+//   Controls: Button Mapping, Invert Look, Free Aim, Aim Slowdown, Aim Sensitivity, Crosshair Colour,
+//             Freeze Blast Crosshair.
+//   Display:  Show FPS, Docked Resolution, Widescreen HUD, HUD Edge Distance, Rumble Blur.
+//   Mods:     HD Textures, then each code mod built into the NRO whose folder is in mods/: on/off (at next
+//             start) and, while on, its toggle options, which apply at once (mod_host_switch.cpp sfaMods*).
+//   System:   Shader Pack, Updates, Extra Logging.
+//   The gameplay tweaks (Rumble Blur, the aim and crosshair rows, Fast Climbing, Jump Off Wall, Autosave) are off
+//   by default, apply at once and are read by the game through sfaTweak*.
 //   A first-start offer (draw_offer) asks to download the shader pack while none is installed.
 //   Debug: (only with debug_menu=1 in switch_menu.ini, off by default) the profiler, thread placement (perf_switch.cpp policies, switched live), the audio thread
 //          (port/src/ai_shim.c), frame overlap / frame step / pacing, the renderer, GPU clock and GPU
@@ -23,6 +31,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cfloat>
+#include <cmath>  // std::fabs for the left stick menu navigation
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -187,6 +196,65 @@ constexpr Translation kTranslations[] = {
     {"Right stick press", {"Clic stick droit", "Rechten Stick drücken", "Pressione levetta destra",
                            "Pulsar stick derecho"}},
     {"(none)", {"(aucun)", "(keine)", "(nessuno)", "(ninguno)"}},
+    // Mods tab gameplay tweaks and the Game tab's HUD edge distance.
+    {"Rumble Blur", {"Flou de vibration", "Vibrationsunschärfe", "Sfocatura vibrazione", "Desenfoque de vibración"}},
+    {"Free Aim", {"Visée libre", "Freies Zielen", "Mira libera", "Apuntado libre"}},
+    {"Aim Slowdown (Hold R)", {"Visée ralentie (maintenir R)", "Zielverlangsamung (R halten)",
+                              "Mira rallentata (tieni R)", "Apuntado lento (mantén R)"}},
+    {"Aim Sensitivity", {"Sensibilité de visée", "Zielempfindlichkeit", "Sensibilità mira", "Sensibilidad de apuntado"}},
+    {"Fast Climbing", {"Escalade rapide", "Schnelles Klettern", "Arrampicata veloce", "Escalada rápida"}},
+    {"Jump Off Wall", {"Saut du mur", "Von der Wand springen", "Salto dal muro", "Saltar del muro"}},
+    {"Autosave", {"Sauvegarde auto", "Automatisch speichern", "Salvataggio automatico", "Autoguardado"}},
+    {"Crosshair Colour", {"Couleur du viseur", "Fadenkreuzfarbe", "Colore del mirino", "Color de la mira"}},
+    {"Freeze Blast Crosshair", {"Viseur pour la glace", "Fadenkreuz für Eis", "Mirino per il ghiaccio",
+                                "Mira para el hielo"}},
+    {"White", {"Blanc", "Weiß", "Bianco", "Blanco"}},
+    {"Red", {"Rouge", "Rot", "Rosso", "Rojo"}},
+    {"Yellow", {"Jaune", "Gelb", "Giallo", "Amarillo"}},
+    {"Green", {"Vert", "Grün", "Verde", "Verde"}},
+    {"Cyan", {"Cyan", "Cyan", "Ciano", "Cian"}},
+    {"Blue", {"Bleu", "Blau", "Blu", "Azul"}},
+    {"Pink", {"Rose", "Pink", "Rosa", "Rosa"}},
+    {"Black", {"Noir", "Schwarz", "Nero", "Negro"}},
+    // D-Pad Spells panel: short spell names (switch_menu.cpp kSpellShort, by C-menu staff row)
+    {"Fire", {"Feu", "Feuer", "Fuoco", "Fuego"}},
+    {"Freeze", {"Glace", "Eis", "Gelo", "Hielo"}},
+    {"Disguise", {"Déguiser", "Tarnung", "Travestimento", "Disfraz"}},
+    {"Quake", {"Séisme", "Beben", "Sisma", "Sismo"}},
+    {"Portal", {"Portail", "Portal", "Portale", "Portal"}},
+    {"Stay", {"Reste", "Bleib", "Resta", "Quieto"}},
+    {"Find", {"Cherche", "Such", "Cerca", "Busca"}},
+    {"Flame", {"Flamme", "Flamme", "Fiamma", "Llama"}},
+    {"Call", {"Appel", "Ruf", "Chiama", "Llamar"}},
+    {"Boost", {"Propulsion", "Schub", "Spinta", "Impulso"}},
+    {"Fast Run (Hold L)", {"Course rapide (maintenir L)", "Schnell laufen (L halten)", "Corsa veloce (tieni L)",
+                           "Carrera rápida (mantén L)"}},
+    {"Quick Turn (Tap L)", {"Demi-tour (appuyer sur L)", "Schnelle Wende (L tippen)", "Inversione (premi L)",
+                            "Media vuelta (pulsa L)"}},
+    {"Free Camera (Press R Stick)", {"Caméra libre (stick R)", "Freie Kamera (R-Stick drücken)",
+                                     "Telecamera libera (premi levetta R)", "Cámara libre (pulsa stick R)"}},
+    {"D-Pad Spells (Press L Stick)", {"Sorts sur la croix (stick L)", "Zauber aufs Steuerkreuz (L-Stick drücken)",
+                                      "Magie sulla croce (premi levetta L)", "Hechizos en la cruceta (pulsa stick L)"}},
+    // Page names (the menu's first list and the strip above an open page).
+    {"Gameplay", {"Jouabilité", "Spielablauf", "Giocabilità", "Jugabilidad"}},
+    {"Controls", {"Commandes", "Steuerung", "Controlli", "Controles"}},
+    {"Display", {"Affichage", "Anzeige", "Schermo", "Pantalla"}},
+    {"Mods", {"Mods", "Mods", "Mod", "Mods"}},
+    {"System", {"Système", "System", "Sistema", "Sistema"}},
+    {"Minimap Opacity", {"Opacité de la mini-carte", "Minikarten-Deckkraft", "Opacità della minimappa",
+                         "Opacidad del minimapa"}},
+    {"HUD Edge Distance", {"Marge de l'ATH", "HUD-Randabstand", "Margine HUD", "Margen del HUD"}},
+    {"Default", {"Par défaut", "Standard", "Predefinito", "Predeterminado"}},
+    {"Reduced", {"Réduite", "Verringert", "Ridotto", "Reducido"}},
+    {"Minimal", {"Minimale", "Minimal", "Minimo", "Mínimo"}},
+    // Tab strip (upper case as drawn; DEBUG stays English like its tab).
+    {"GAME", {"JEU", "SPIEL", "GIOCO", "JUEGO"}},
+    {"MODS", {"MODS", "MODS", "MOD", "MODS"}},
+    // Mods tab: mod names and option labels come from each mod's mod.json (English), so the built-in mods'
+    // texts are listed here by that English text; another mod's text shows as its mod.json has it.
+    {"Play As Krystal", {"Jouer avec Krystal", "Als Krystal spielen", "Gioca come Krystal", "Jugar como Krystal"}},
+    {"Show Fox Backpack", {"Afficher le sac de Fox", "Fox' Rucksack zeigen", "Mostra lo zaino di Fox",
+                           "Mostrar la mochila de Fox"}},
 };
 
 // Translates menu text into the language the game's text is in: the PAL disc's language as it was at start
@@ -257,17 +325,126 @@ enum Item {
     kItemShaderPack,  // use the shader database (shaderdb_switch.cpp); at next start
     kItemUpdate,
     kItemExtraLog,  // Extra logging (switch/src/log_switch.h): more detail in logs/log.txt for bug reports
+    // Gameplay tweaks (Mods tab), off by default, read by the game code through the sfaTweak* functions:
+    kItemRumbleBlur,      // motion blur while the controller rumbles (main/lightmap.c, main/pad.c)
+    kItemFreeAim,         // staff aim: the stick moves the cursor, which stays put (no snapback; player.c)
+    kItemAimSlowdown,     // staff aim: holding Z moves the cursor slower (player.c)
+    kItemAimSensitivity,  // staff aim cursor speed, 50..200 % (player.c)
+    kItemFastClimb,       // wall and ladder climbing 1.5x faster (player.c)
+    kItemWallJump,        // A lets go of a climbing wall (player.c)
+    kItemAutoSave,        // save at map loads and skip the pause menu's save prompt (dlls/engine/23, 0)
+    kItemCrosshairColor,  // aim crosshair in one solid colour (dlls/engine/0 GameUI_hudDraw, intersect_render.c)
+    kItemFreezeCrosshair, // aim crosshair also while Freeze Blast is selected (player.c playerStateAimStaff)
+    kItemFastRun,         // hold L: run and swim faster (player.c playerStateMoving); value from kFastRunPercent
+    kItemQuickTurn,       // tap L: Fox turns round, the camera swings behind him (player.c, camera DLL 66)
+    kItemFreeCamera,      // right stick press: the right stick orbits the camera (camera DLL 66)
+    kItemSpellPad,        // left stick press: staff spells on the D-Pad, shown where the minimap is (0.c)
+    kItemHudEdge,         // widescreen HUD: how far the corner elements sit from the edges (fh_hud_aspect.c)
+    kItemMinimapOpacity,  // the minimap's opacity, 0..100 % (dlls/engine/49 through sfaMinimapOpacity)
     kItemRestart,  // only listed while a changed setting waits for a restart (see tab_items)
     kItemClose,
     kItemCount
 };
 
-constexpr int kGameItems[] = {kItemFps,     kItemInvertLook, kItemRumble, kItemHdTextures, kItemDockedRes, kItemHudAspect, kItemLanguage,
-                              kItemMapping, kItemShaderPack, kItemUpdate,    kItemExtraLog,  kItemClose};
+// The pages' rows, in order. kItemClose ends each page and is drawn "Back" there (it returns to the list).
+// The Mods page is built in tab_items (HD Textures, then the code mods' rows).
+constexpr int kGameplayItems[] = {kItemAutoSave, kItemFastClimb, kItemWallJump, kItemFastRun,
+                                  kItemQuickTurn, kItemRumble,    kItemLanguage, kItemClose};
+constexpr int kControlsItems[] = {kItemMapping,        kItemInvertLook,     kItemFreeCamera,
+                                  kItemSpellPad,       kItemFreeAim,        kItemAimSlowdown,     kItemAimSensitivity,
+                                  kItemCrosshairColor, kItemFreezeCrosshair, kItemClose};
+constexpr int kDisplayItems[] = {kItemFps,       kItemDockedRes,   kItemHudAspect, kItemHudEdge,
+                                 kItemMinimapOpacity, kItemRumbleBlur, kItemClose};
+constexpr int kSystemItems[] = {kItemShaderPack, kItemUpdate, kItemExtraLog, kItemClose};
 constexpr int kDebugItems[] = {kItemProfiler,    kItemThreads, kItemAudio, kItemOverlap,     kItemFrameStep,
                                kItemPacing,      kItemRenderer, kItemGpuClock, kItemCompression, kItemZcull,
                                kItemTexBc1,      kItemTour,    kItemShaderCache, kItemClose};
-constexpr const char* kTabNames[2] = {"Game", "Debug"};
+// Page numbers (sTab); kTabHome is the list of pages the menu opens on. L / R step through the shown pages
+// in this order (visible_tabs).
+constexpr int kTabHome = -1;
+constexpr int kTabGameplay = 0;
+constexpr int kTabControls = 1;
+constexpr int kTabDisplay = 2;
+constexpr int kTabMods = 3;
+constexpr int kTabSystem = 4;
+constexpr int kTabDebug = 5;
+constexpr int kTabCount = 6;
+constexpr const char* kTabNames[kTabCount] = {"Gameplay", "Controls", "Display", "Mods", "System", "Debug"};
+// The list's rows are not Items: row id kItemTabBase + page number.
+constexpr int kItemTabBase = 2000;
+bool is_tab_row(int item) { return item >= kItemTabBase; }
+// Number of rows in one of the fixed pages above.
+template <size_t N>
+constexpr int row_count(const int (&)[N]) {
+    return static_cast<int>(N);
+}
+
+// Mods tab rows are not Items: row id kItemModBase + mod * kModRowStride + r, where r 0 is the mod's
+// on/off row and r 1.. its toggle options (mod_host_switch.cpp numbers both).
+constexpr int kItemModBase = 1000;
+constexpr int kModRowStride = 32;
+bool is_mod_row(int item) { return item >= kItemModBase && item < kItemTabBase; }
+
+// Mods built into the NRO (switch/src/mod_host_switch.cpp), the ones with a folder in mods/.
+extern "C" int sfaModsCount(void);
+extern "C" const char* sfaModsName(int i);
+extern "C" int sfaModsEnabled(int i);
+extern "C" int sfaModsBootEnabled(int i);
+extern "C" int sfaModsRestartPending(void);
+extern "C" void sfaModsSetEnabled(int i, int on);
+extern "C" int sfaModsToggleCount(int i);
+extern "C" const char* sfaModsToggleName(int i, int t);
+extern "C" int sfaModsToggleValue(int i, int t);
+extern "C" void sfaModsSetToggle(int i, int t, int on);
+
+// Gameplay tweaks (Mods tab). Saved in switch_menu.ini; the game code reads them every frame through the
+// extern "C" sfaTweak* functions at the end of this file, so changes apply at once.
+bool sRumbleBlur = false;
+bool sFreeAim = false;
+bool sAimSlowdown = false;
+int sAimSensitivity = 100;  // percent, 50..200 in steps of 10
+bool sFastClimb = false;
+bool sWallJump = false;
+bool sAutoSave = false;
+// Crosshair Colour: 0 Default (the texture's own colours), else a solid colour from kCrosshairRgb. New
+// colours go at the end so the numbers already saved in switch_menu.ini keep their colour.
+int sCrosshairColor = 0;
+constexpr int kCrosshairCount = 9;
+constexpr const char* kCrosshairNames[kCrosshairCount] = {"Default", "White", "Red",  "Yellow", "Green",
+                                                          "Cyan",    "Blue",  "Pink", "Black"};
+constexpr unsigned kCrosshairRgb[kCrosshairCount] = {0,        0xFFFFFF, 0xFF4040, 0xFFE040, 0x50FF50,
+                                                     0x40F0FF, 0x5090FF, 0xFF70DC, 0x000000};
+// Set in sfaTweakCrosshairColor's result to mark "tint on", so black (0x000000) is told apart from Default.
+constexpr unsigned kCrosshairTintOn = 0x01000000u;
+// Extra buttons (Switch buttons the GameCube pad did not have), on by default as they change nothing until
+// pressed. A feature turns itself off while its button is bound to a GameCube button in Button Mapping.
+// Fast Run: index into kFastRunPercent, 0 off. Fox's top speed on foot and in water while L is held.
+int sFastRun = 2;
+constexpr int kFastRunCount = 5;
+constexpr int kFastRunPercent[kFastRunCount] = {0, 125, 150, 175, 200};
+bool sQuickTurn = true;   // tap L: turn round
+// Minimap Opacity: 0..100 % in steps of 10; 100 is the stock minimap. Scales the box, map, compass, text and icon.
+int sMinimapOpacity = 100;
+bool sFreeCamera = true;  // right stick press: free camera
+bool sSpellPad = true;    // left stick press: D-Pad spells
+// Freeze Blast Crosshair: the aim crosshair also shows while Freeze Blast is the staff's selected spell.
+bool sFreezeCrosshair = false;
+// Widescreen HUD edge distance (port/src/fh_hud_aspect.c): 0 Default (the game's 4:3 margins), 1 Reduced,
+// 2 Minimal. Applies at once.
+extern "C" void fhHudEdgeSetLevel(int level);
+extern "C" int fhHudEdgeLevel(void);
+constexpr const char* kHudEdgeNames[3] = {"Default", "Reduced", "Minimal"};
+
+// The pages shown, in list and L / R order; returns how many (all of them, Debug only with debug_menu=1).
+int visible_tabs(int out[kTabCount]) {
+    int n = 0;
+    for (int t = 0; t < kTabCount; ++t) {
+        if (t != kTabDebug || sShowDebug) {
+            out[n++] = t;
+        }
+    }
+    return n;
+}
 
 extern "C" void sfaUpdaterStatus(char* out, size_t size);
 extern "C" int sfaUpdaterState(int* percent, char* tag, size_t tagSize);
@@ -289,15 +466,104 @@ extern "C" int fhHudAspectEnabled(void);
 int sDockedRes = 0;
 constexpr const char* kDockedResNames[3] = {"720p", "900p", "1080p"};
 
+// Each item's label, in English (tr() translates it), Title Case like the game's own menus. Used for the
+// rows (draw_menu) and to order the pages A-Z (tab_items).
+const char* const kItemLabels[kItemCount] = {"Show FPS",      "Invert Look",   "Rumble",        "Profiler",
+                                      "Threads",       "Audio Thread",         "Frame Overlap", "Frame Step",
+                                      "Pacing",        "Renderer",
+                                      "GPU Clock",     "Render Compression",   "Z-Cull",        "Texture BC1",   "HD Textures",   "Docked Resolution", "Widescreen HUD",
+                                      "Language",      "Button Mapping", "Shader Tour",         "Clear Shader Cache", "Shader Pack", "Updates",        "Extra Logging",
+                                      "Rumble Blur",   "Free Aim",      "Aim Slowdown (Hold R)",  "Aim Sensitivity",
+                                      "Fast Climbing", "Jump Off Wall",     "Autosave",      "Crosshair Colour",
+                                      "Freeze Blast Crosshair", "Fast Run (Hold L)",    "Quick Turn (Tap L)",
+                                      "Free Camera (Press R Stick)", "D-Pad Spells (Press L Stick)",
+                                      "HUD Edge Distance", "Minimap Opacity",
+                                      "Restart",       "Close"};
+
+// The next letter of a label for A-Z ordering: ASCII upper-cased, and the accented Latin letters of the menu's
+// languages (two-byte UTF-8, C3 80..BF = U+00C0..U+00FF) as their plain letter, so "Échelle" sorts under E.
+unsigned sort_letter(const unsigned char*& p) {
+    unsigned c = *p++;
+    if (c == 0xC3 && *p != 0) {
+        static const char kBase[] = "AAAAAAACEEEEIIIIDNOOOOO OUUUUYTS";  // by (second byte & 0x1F)
+        c = static_cast<unsigned char>(kBase[*p++ & 0x1F]);
+    } else if (c >= 'a' && c <= 'z') {
+        c -= 'a' - 'A';
+    }
+    return c;
+}
+
+// True when label a comes before label b A-Z (sort_letter by letter; the shorter first on a tie).
+bool label_before(const char* a, const char* b) {
+    const unsigned char* pa = reinterpret_cast<const unsigned char*>(a);
+    const unsigned char* pb = reinterpret_cast<const unsigned char*>(b);
+    while (*pa != 0 && *pb != 0) {
+        const unsigned ca = sort_letter(pa), cb = sort_letter(pb);
+        if (ca != cb) {
+            return ca < cb;
+        }
+    }
+    return *pa == 0 && *pb != 0;
+}
+
 bool restart_pending();
 
-// The rows of one tab and how many there are. While a changed setting needs a restart, a Restart row is
-// inserted just above Close (the last row of both tabs).
+// The rows of one page (or of the list, kTabHome) and how many there are. While a changed setting needs a
+// restart, a Restart row is inserted just above Close / Back (the last row of every page).
 const int* tab_items(int tab, int* count) {
     static int rows[32];
-    const int* base = tab == 0 ? kGameItems : kDebugItems;
-    const int n = tab == 0 ? static_cast<int>(sizeof(kGameItems) / sizeof(kGameItems[0]))
-                           : static_cast<int>(sizeof(kDebugItems) / sizeof(kDebugItems[0]));
+    static int modRows[32];
+    const int* base = kDebugItems;
+    int n = row_count(kDebugItems);
+    if (tab == kTabGameplay) {
+        base = kGameplayItems;
+        n = row_count(kGameplayItems);
+    } else if (tab == kTabControls) {
+        base = kControlsItems;
+        n = row_count(kControlsItems);
+    } else if (tab == kTabDisplay) {
+        base = kDisplayItems;
+        n = row_count(kDisplayItems);
+    } else if (tab == kTabSystem) {
+        base = kSystemItems;
+        n = row_count(kSystemItems);
+    }
+    if (tab == kTabGameplay || tab == kTabControls || tab == kTabDisplay || tab == kTabSystem) {
+        // These pages are listed A-Z by the label in the menu's language (the Debug page keeps its own order);
+        // Close / Back stays the last row.
+        static int sorted[32];
+        std::memcpy(sorted, base, sizeof(int) * n);
+        std::stable_sort(sorted, sorted + n - 1,
+                         [](int x, int y) { return label_before(tr(kItemLabels[x]), tr(kItemLabels[y])); });
+        base = sorted;
+    } else if (tab == kTabHome) {
+        // One row per shown page, then Close.
+        int shown[kTabCount];
+        const int pages = visible_tabs(shown);
+        n = 0;
+        for (int t = 0; t < pages; ++t) {
+            modRows[n++] = kItemTabBase + shown[t];
+        }
+        modRows[n++] = kItemClose;
+        base = modRows;
+    }
+    if (tab == kTabMods) {
+        // HD Textures, then each code mod's on/off row and its toggles while it is on; built every frame
+        // since the mods' rows come and go.
+        // 21 rows at most, so with Restart and Back the page fits the panel (kMaxPanelRows 24).
+        n = 0;
+        modRows[n++] = kItemHdTextures;
+        for (int m = 0; m < sfaModsCount() && n < 21; ++m) {
+            modRows[n++] = kItemModBase + m * kModRowStride;
+            if (sfaModsEnabled(m)) {
+                for (int t = 0; t < sfaModsToggleCount(m) && t + 1 < kModRowStride && n < 21; ++t) {
+                    modRows[n++] = kItemModBase + m * kModRowStride + 1 + t;
+                }
+            }
+        }
+        modRows[n++] = kItemClose;
+        base = modRows;
+    }
     if (!restart_pending()) {
         *count = n;
         return base;
@@ -734,6 +1000,36 @@ void load_settings() {
             sHdTextures = value != 0;
         } else if (std::sscanf(line, "hud_aspect=%d", &value) == 1) {
             fhHudAspectSetEnabled(value != 0);
+        } else if (std::sscanf(line, "hud_edge=%d", &value) == 1) {
+            fhHudEdgeSetLevel(value);  // clamped there
+        } else if (std::sscanf(line, "rumble_blur=%d", &value) == 1) {
+            sRumbleBlur = value != 0;
+        } else if (std::sscanf(line, "free_aim=%d", &value) == 1) {
+            sFreeAim = value != 0;
+        } else if (std::sscanf(line, "aim_slowdown=%d", &value) == 1) {
+            sAimSlowdown = value != 0;
+        } else if (std::sscanf(line, "aim_sensitivity=%d", &value) == 1) {
+            sAimSensitivity = value < 50 ? 50 : value > 200 ? 200 : value / 10 * 10;
+        } else if (std::sscanf(line, "fast_climb=%d", &value) == 1) {
+            sFastClimb = value != 0;
+        } else if (std::sscanf(line, "wall_jump=%d", &value) == 1) {
+            sWallJump = value != 0;
+        } else if (std::sscanf(line, "auto_save=%d", &value) == 1) {
+            sAutoSave = value != 0;
+        } else if (std::sscanf(line, "crosshair_color=%d", &value) == 1) {
+            sCrosshairColor = value < 0 || value >= kCrosshairCount ? 0 : value;
+        } else if (std::sscanf(line, "freeze_crosshair=%d", &value) == 1) {
+            sFreezeCrosshair = value != 0;
+        } else if (std::sscanf(line, "minimap_opacity=%d", &value) == 1) {
+            sMinimapOpacity = value < 0 ? 0 : (value > 100 ? 100 : value / 10 * 10);
+        } else if (std::sscanf(line, "fast_run=%d", &value) == 1) {
+            sFastRun = value < 0 || value >= kFastRunCount ? 0 : value;
+        } else if (std::sscanf(line, "quick_turn=%d", &value) == 1) {
+            sQuickTurn = value != 0;
+        } else if (std::sscanf(line, "free_camera=%d", &value) == 1) {
+            sFreeCamera = value != 0;
+        } else if (std::sscanf(line, "spell_pad=%d", &value) == 1) {
+            sSpellPad = value != 0;
         } else if (std::sscanf(line, "docked_res=%d", &value) == 1) {
             sDockedRes = value < 0 ? 0 : value > 2 ? 2 : value;
         } else if (std::sscanf(line, "language=%d", &value) == 1) {
@@ -788,11 +1084,11 @@ void load_settings_done() {
 // Rewrites switch_menu.ini with every setting, with # comment lines explaining the values for anyone
 // editing it by hand. Test-only keys (shader_tour, profiler) are never written.
 // True when a setting that only takes effect at start differs from what this run started with (the ones the
-// menu marks "(restart)"), or the shader cache is set to be cleared.
+// menu marks "(restart)"), a mod was turned on or off, or the shader cache is set to be cleared.
 bool restart_pending() {
     return sCompression != sBootCompression || sZcull != sBootZcull || sTexBc1 != sBootTexBc1 ||
            sHdTextures != sBootHdTextures || sLanguage != sBootLanguage || sShaderPack != sBootShaderPack ||
-           sClearShaders;
+           sClearShaders || sfaModsRestartPending() != 0;
 }
 
 void save_settings() {
@@ -817,6 +1113,20 @@ void save_settings() {
     std::fprintf(f, "# docked_res: render size when docked, 0 720p, 1 900p, 2 1080p\ndocked_res=%d\n", sDockedRes);
     std::fprintf(f, "# hud_aspect: in the game's 16:9 mode, 1 draws the HUD and menus unstretched, 0 stretched (original)\n"
                     "hud_aspect=%d\n", fhHudAspectEnabled());
+    std::fprintf(f, "# hud_edge: widescreen HUD distance from the screen edges, 0 default, 1 reduced, 2 minimal\n"
+                    "hud_edge=%d\n", fhHudEdgeLevel());
+    std::fprintf(f, "# gameplay tweaks, 1 on, 0 off; aim_sensitivity in percent (50..200); crosshair_color 0 default,\n"
+                    "# 1 white, 2 red, 3 yellow, 4 green, 5 cyan, 6 blue, 7 pink, 8 black\n"
+                    "rumble_blur=%d\nfree_aim=%d\naim_slowdown=%d\naim_sensitivity=%d\nfast_climb=%d\n"
+                    "wall_jump=%d\nauto_save=%d\ncrosshair_color=%d\nfreeze_crosshair=%d\n",
+                 sRumbleBlur ? 1 : 0, sFreeAim ? 1 : 0, sAimSlowdown ? 1 : 0, sAimSensitivity, sFastClimb ? 1 : 0,
+                 sWallJump ? 1 : 0, sAutoSave ? 1 : 0, sCrosshairColor, sFreezeCrosshair ? 1 : 0);
+    std::fprintf(f, "# minimap_opacity: the minimap, 0..100 (percent, steps of 10; 100 stock)\n"
+                    "minimap_opacity=%d\n", sMinimapOpacity);
+    std::fprintf(f, "# extra buttons: fast_run (hold L) 0 off, 1 125%%, 2 150%%, 3 175%%, 4 200%%; quick_turn (tap L),\n"
+                    "# free_camera (right stick press), spell_pad (left stick press) 1 on, 0 off\n"
+                    "fast_run=%d\nquick_turn=%d\nfree_camera=%d\nspell_pad=%d\n",
+                 sFastRun, sQuickTurn ? 1 : 0, sFreeCamera ? 1 : 0, sSpellPad ? 1 : 0);
     std::fprintf(f, "# shader_pack: 1 use the shader pack (cache/shaderdb/) beside your own shaders, 0 only yours"
                     " (at next start)\nshader_pack=%d\n", sShaderPack ? 1 : 0);
     std::fprintf(f, "# shader_offer: 1 offer to download the shader pack at start while none is installed, 0 never\n"
@@ -943,6 +1253,41 @@ void toggle(int item, int direction) {
         sfa_log_set_extra(!sfa_log_extra());  // applies at once and logs the change
     } else if (item == kItemHudAspect) {
         fhHudAspectSetEnabled(!fhHudAspectEnabled());  // logs the new state
+    } else if (item == kItemHudEdge) {
+        fhHudEdgeSetLevel((fhHudEdgeLevel() + (direction < 0 ? 2 : 1)) % 3);  // logs the new level
+    } else if (item == kItemRumbleBlur) {
+        sRumbleBlur = !sRumbleBlur;
+    } else if (item == kItemFreeAim) {
+        sFreeAim = !sFreeAim;
+    } else if (item == kItemAimSlowdown) {
+        sAimSlowdown = !sAimSlowdown;
+    } else if (item == kItemAimSensitivity) {
+        // 50..200 % in steps of 10; A and Right go up, Left down, wrapping at the ends.
+        sAimSensitivity += direction < 0 ? -10 : 10;
+        sAimSensitivity = sAimSensitivity > 200 ? 50 : sAimSensitivity < 50 ? 200 : sAimSensitivity;
+    } else if (item == kItemFastClimb) {
+        sFastClimb = !sFastClimb;
+    } else if (item == kItemWallJump) {
+        sWallJump = !sWallJump;
+    } else if (item == kItemAutoSave) {
+        sAutoSave = !sAutoSave;
+    } else if (item == kItemCrosshairColor) {
+        // Steps through kCrosshairNames (A and Right forward, Left back), wrapping at the ends.
+        sCrosshairColor = (sCrosshairColor + (direction < 0 ? kCrosshairCount - 1 : 1)) % kCrosshairCount;
+    } else if (item == kItemFreezeCrosshair) {
+        sFreezeCrosshair = !sFreezeCrosshair;
+    } else if (item == kItemMinimapOpacity) {
+        // 0% -> 10% ... -> 100% -> 0% (A and Right forward, Left back)
+        sMinimapOpacity = (sMinimapOpacity + (direction < 0 ? 100 : 10)) % 110;
+    } else if (item == kItemFastRun) {
+        // Steps through kFastRunPercent (A and Right forward, Left back), wrapping at the ends.
+        sFastRun = (sFastRun + (direction < 0 ? kFastRunCount - 1 : 1)) % kFastRunCount;
+    } else if (item == kItemQuickTurn) {
+        sQuickTurn = !sQuickTurn;
+    } else if (item == kItemFreeCamera) {
+        sFreeCamera = !sFreeCamera;
+    } else if (item == kItemSpellPad) {
+        sSpellPad = !sSpellPad;
     } else if (item == kItemLanguage) {
         // Step through kLanguages (A and Right forward, Left back).
         constexpr int n = sizeof(kLanguages) / sizeof(kLanguages[0]);
@@ -1057,6 +1402,229 @@ void update_offer(bool a, bool b, const bool* pressed) {
     }
 }
 
+// ---- Extra buttons in play (menu closed): L, the stick presses, and the D-Pad while D-Pad Spells is open ----
+// Game side: player.c (fast run, quick turn), camera DLL 66 (free camera, the swing behind Fox), dlls/engine/0
+// (the staff spell list and putting a spell on Y), dlls/engine/49 via gameloop_main.c (minimap hidden).
+extern "C" int sfaSpellPadList(short* ids, char (*names)[48], int max, int* yIndex);  // 0.c; 0 when not usable
+extern "C" void sfaSpellPadPick(int index);                                         // 0.c: that spell on Y
+extern "C" int sfaTrickyPadState(int* usable);  // 0.c: Tricky's learned commands by direction, 0 when not usable
+extern "C" void sfaTrickyPadCommand(int dir);   // 0.c: give that direction's command to Tricky
+extern "C" void sfaCameraSnapBehind(int frames);                                    // camera DLL 66
+extern "C" int sfaCMenuBusy(void);  // 0.c: the C-menu (item menu) is open, opening or closing
+extern "C" void fhHudPush(int anchor);  // port/src/fh_hud_aspect.c (anchors below match fh_hud_aspect.h)
+constexpr int kFhHudLeft = 1, kFhHudBottom = 0x20;  // FH_HUD_LEFT, FH_HUD_BOTTOM
+extern "C" void fhHudPop(void);
+extern "C" float fhHudMapX(float x);
+extern "C" float fhHudMapY(float y);
+
+constexpr Uint64 kTapMs = 200;    // an L press shorter than this is a tap (quick turn), longer a hold (fast run)
+constexpr int kSpellMax = 8;      // the C-menu's staff table has 7 rows, one hidden by its upgrade
+bool sRunBoost = false;           // fast run active this frame (sfaRunBoost)
+int sTurnPending = 0;             // frames a quick turn request waits for the game to take it
+Uint64 sLDownMs = 0;              // when L went down, 0 while up
+bool sFreeCamOn = false;
+float sFreeCamX = 0.0f, sFreeCamY = 0.0f;  // right stick, -1..1, after the dead zone
+unsigned sFrameNo = 0;            // counts sfaSwitchMenuFrame calls
+unsigned sNormalCamFrame = 0;     // last frame the normal camera ran (sfaFreeCamTick); the free camera needs it
+bool sSpellOpen = false;
+int sSpellPage = 0;               // 0: Boost / Quake / Freeze / Fire, 1: Disguise / Portal
+bool sSpellTwoPages = false;      // spells on both pages: R flips between them
+bool sSpellTricky = false;        // the panel shows Tricky's commands (the second L3 press) instead of the spells
+int sTrickyOwned = 0;             // Tricky's learned commands by D-Pad direction (bit d), 0 while he is not usable
+int sTrickyUsable = 0;            // the ones he can do right now (the others are drawn grey)
+// Tricky's page, by D-Pad direction (Up, Right, Down, Left): Find, Call, Flame, Stay.
+// The game's Play Ball command is left out (dlls/engine/0 sfaTrickyPadState).
+const char* const kTrickyShort[4] = {"Find", "Call", "Flame", "Stay"};
+int sSpellCount = 0;
+int sSpellY = -1;                 // the spell that is on Y, as an index into sSpellNames, or -1
+char sSpellNames[kSpellMax][48];
+short sSpellRows[kSpellMax];      // each listed spell's gCMenuStaffAbilities row (0.c), for its short name
+// Short names drawn on the panel, by staff row: Fire Blaster, Freeze Blast, Disguise, Ground Quake, Super Ground
+// Quake, Open Portal, Staff Booster (translated through tr()).
+const char* const kSpellShort[7] = {"Fire", "Freeze", "Disguise", "Quake", "Quake", "Portal", "Boost"};
+// Where each spell sits, by staff row: the D-Pad direction (0 Up, 1 Right, 2 Down, 3 Left) and the pages it is on
+// (bit 0 page 1, bit 1 page 2). Page 1 is Boost up, Freeze right, Quake down, Fire left; page 2 is Portal up,
+// Freeze right, Disguise down, Fire left (Fire and Freeze stay on both).
+const int kSpellDir[7] = {3, 1, 2, 2, 2, 0, 0};
+const int kSpellPages[7] = {3, 3, 2, 1, 1, 2, 1};
+unsigned sRStickFrame = 0;        // last frame the right stick was pushed (it opens / steers the C-menu)
+bool sPlayPrev[SDL_GAMEPAD_BUTTON_COUNT];  // raw button state last frame (the menu's copy gets stick presses)
+u32 sStripBits = 0;                 // GameCube bits taken out of port 1 while a mode uses their buttons
+bool sStripStick = false;          // C-Stick zeroed (free camera)
+
+// True when a GameCube button is bound to this Switch button in Button Mapping: the feature on it then stays off
+// so a remapped game button keeps working.
+bool bound_to_game(int sdlButton) {
+    for (int i = 0; i < PAD_BUTTON_COUNT; ++i) {
+        if (sSources[i] == sdlButton) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The GameCube bits bound to one Switch button (for the R page flip of D-Pad Spells).
+u32 bits_bound_to(int sdlButton) {
+    u32 bits = 0;
+    for (int i = 0; i < PAD_BUTTON_COUNT; ++i) {
+        if (sSources[i] == sdlButton) {
+            bits |= kGc[i].bit;
+        }
+    }
+    return bits;
+}
+
+float stick_axis(SDL_Gamepad* pad, SDL_GamepadAxis axis) {
+    // -1..1 with a 0.15 dead zone, rescaled so the motion starts at 0 just past it
+    const float v = SDL_GetGamepadAxis(pad, axis) / 32767.0f;
+    const float a = std::fabs(v);
+    return a < 0.15f ? 0.0f : (v < 0 ? -1.0f : 1.0f) * std::fmin(1.0f, (a - 0.15f) / 0.85f);
+}
+
+// The listed spell (index into sSpellRows) on this page and D-Pad direction, or -1.
+int spell_at(int page, int dir) {
+    for (int i = 0; i < sSpellCount; ++i) {
+        const int row = sSpellRows[i];
+        if (row >= 0 && row < 7 && (kSpellPages[row] >> page & 1) && kSpellDir[row] == dir) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// True when this page is worth showing: page 1 has any of Fox's spells; page 2 needs one only it has (Disguise
+// or Portal), as Fire and Freeze alone would repeat page 1.
+bool spell_page_has(int page) {
+    for (int i = 0; i < sSpellCount; ++i) {
+        const int row = sSpellRows[i];
+        if (row >= 0 && row < 7 && (page == 0 ? (kSpellPages[row] & 1) != 0 : kSpellPages[row] == 2)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void update_play_buttons(SDL_Gamepad* pad, const bool down[], SDL_GamepadButton bButton) {
+    bool pressed[SDL_GAMEPAD_BUTTON_COUNT];
+    for (int i = 0; i < SDL_GAMEPAD_BUTTON_COUNT; ++i) {
+        pressed[i] = down[i] && !sPlayPrev[i];
+        sPlayPrev[i] = down[i];
+    }
+    // L: a tap turns Fox round, a hold runs faster. With only one of the two on, it acts at once.
+    const bool lFree = !bound_to_game(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+    const bool run = lFree && sFastRun > 0;
+    const bool turn = lFree && sQuickTurn;
+    const Uint64 now = SDL_GetTicks();
+    if (sTurnPending > 0) {
+        --sTurnPending;  // the game takes it on its next frame on foot; dropped after a few frames (in the air)
+    }
+    if (down[SDL_GAMEPAD_BUTTON_LEFT_SHOULDER]) {
+        if (sLDownMs == 0) {
+            sLDownMs = now;
+            if (turn && !run) {
+                sTurnPending = 6;
+            }
+        }
+        sRunBoost = run && (!turn || now - sLDownMs >= kTapMs);
+    } else {
+        if (sLDownMs != 0 && turn && run && now - sLDownMs < kTapMs) {
+            sTurnPending = 6;
+        }
+        sLDownMs = 0;
+        sRunBoost = false;
+    }
+
+    // Free camera: right stick press on / off, B off too. Only while the normal follow camera runs (it calls
+    // sfaFreeCamTick); any other camera (talking, aiming, first person, vehicles, cut scenes) ends it.
+    ++sFrameNo;
+    const bool camUsable = sFrameNo - sNormalCamFrame <= 2;
+    const bool camFree = sFreeCamera && !bound_to_game(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+    // A right stick press that comes with a push of the stick, or while the C-menu is up, belongs to the C-menu:
+    // it does not start the free camera (pushed this frame or in the last 15 frames, about a quarter second).
+    if (!sFreeCamOn && (std::fabs(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX)) > 0.3f * 32767.0f ||
+                        std::fabs(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY)) > 0.3f * 32767.0f)) {
+        sRStickFrame = sFrameNo;
+    }
+    const bool cMenuInUse = sfaCMenuBusy() != 0 || sFrameNo - sRStickFrame <= 15;
+    if (sFreeCamOn && (!camFree || !camUsable)) {
+        sFreeCamOn = false;
+    } else if (pressed[SDL_GAMEPAD_BUTTON_RIGHT_STICK] && camFree) {
+        if (sFreeCamOn) {
+            sFreeCamOn = false;
+            sfaCameraSnapBehind(20);  // eases back behind Fox
+        } else if (camUsable && !cMenuInUse) {
+            sFreeCamOn = true;
+        }
+    } else if (sFreeCamOn && pressed[bButton]) {
+        sFreeCamOn = false;
+        sfaCameraSnapBehind(20);
+    }
+    sFreeCamX = sFreeCamOn ? stick_axis(pad, SDL_GAMEPAD_AXIS_RIGHTX) : 0.0f;
+    sFreeCamY = sFreeCamOn ? stick_axis(pad, SDL_GAMEPAD_AXIS_RIGHTY) : 0.0f;
+
+    // D-Pad Spells: the left stick press opens the panel on the spells, a second press shows Tricky's commands
+    // (when he is with Fox), the next closes it; B closes it. On the spells Up / Right / Down / Left put that spell
+    // on Y and R shows the second page; on Tricky's page they give him that command at once. The lists come from
+    // the game every frame (only what Fox has; empty while the game is paused, in a cut scene or the C-menu is open).
+    sSpellCount = sfaSpellPadList(sSpellRows, sSpellNames, kSpellMax, &sSpellY);
+    sTrickyOwned = sfaTrickyPadState(&sTrickyUsable);
+    const bool padFree = sSpellPad && !bound_to_game(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+    const bool has0 = spell_page_has(0), has1 = spell_page_has(1);
+    sSpellTwoPages = has0 && has1;
+    if (sSpellOpen && (!padFree || (sSpellTricky ? sTrickyOwned == 0 : sSpellCount == 0))) {
+        sSpellOpen = false;
+    } else if (pressed[SDL_GAMEPAD_BUTTON_LEFT_STICK] && padFree) {
+        if (!sSpellOpen) {
+            // opens on the spells, or straight on Tricky when Fox has no spell yet
+            sSpellOpen = sSpellCount > 0 || sTrickyOwned != 0;
+            sSpellTricky = sSpellCount == 0;
+        } else if (!sSpellTricky && sTrickyOwned != 0) {
+            sSpellTricky = true;
+        } else {
+            sSpellOpen = false;
+        }
+        sSpellPage = has0 ? 0 : 1;
+    } else if (sSpellOpen && pressed[bButton]) {
+        sSpellOpen = false;
+    } else if (sSpellOpen) {
+        static const SDL_GamepadButton kDir[4] = {SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
+                                                  SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT};
+        if (sSpellTricky) {
+            for (int d = 0; d < 4; ++d) {
+                if (pressed[kDir[d]] && (sTrickyOwned >> d & 1)) {
+                    sfaTrickyPadCommand(d);  // a greyed one gets the game's "no" sound there
+                }
+            }
+        } else {
+            if (!(sSpellPage == 0 ? has0 : has1)) {
+                sSpellPage = has0 ? 0 : 1;  // the page in view always has a spell
+            } else if (sSpellTwoPages && pressed[SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER]) {
+                sSpellPage ^= 1;
+            }
+            for (int d = 0; d < 4; ++d) {
+                const int at = spell_at(sSpellPage, d);
+                if (pressed[kDir[d]] && at >= 0) {
+                    sfaSpellPadPick(at);
+                }
+            }
+        }
+    }
+
+    // What the PADRead filter takes out of port 1 next frame, so the game does not also act on these presses.
+    sStripBits = 0;
+    if (sFreeCamOn || sSpellOpen) {
+        sStripBits |= PAD_BUTTON_B;  // B closes the mode instead of its game action
+    }
+    if (sSpellOpen) {
+        // the D-Pad picks spells (the minimap would change view / zoom), R flips the page
+        sStripBits |= PAD_BUTTON_UP | PAD_BUTTON_DOWN | PAD_BUTTON_LEFT | PAD_BUTTON_RIGHT;
+        if (sSpellTwoPages && !sSpellTricky) {
+            sStripBits |= bits_bound_to(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+        }
+    }
+    sStripStick = sFreeCamOn;  // the right stick moves the camera, not the C-menu
+}
+
 // Menu input, read straight from SDL every frame (the game's own pad input is blanked while the menu is
 // open). - toggles the menu; while a capture runs, all input goes to the capture.
 void update_input() {
@@ -1075,6 +1643,28 @@ void update_input() {
         update_capture(sMapPad != nullptr ? sMapPad : pad, down, pressed);
         return;
     }
+    {
+        // The left stick works like the D-Pad: a push past half way counts as one press of that direction,
+        // and the stick must come back under 0.3 before that direction fires again (no repeat, like the
+        // D-Pad). Added after the capture above so a remap never records the stick as a D-Pad button.
+        static bool sStickHeld[4];  // up, down, left, right
+        static const SDL_GamepadButton kDir[4] = {SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+                                                  SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT};
+        const float x = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX) / 32767.0f;
+        const float y = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY) / 32767.0f;  // down is positive
+        const float push[4] = {-y, y, -x, x};
+        // Only the stronger axis counts, so a diagonal push does not move and change a value at once.
+        const bool vertical = std::fabs(y) >= std::fabs(x);
+        for (int d = 0; d < 4; ++d) {
+            const bool onAxis = (d < 2) == vertical;
+            if (sStickHeld[d]) {
+                sStickHeld[d] = push[d] > 0.3f;
+            } else if (onAxis && push[d] > 0.5f) {
+                sStickHeld[d] = true;
+                pressed[kDir[d]] = true;
+            }
+        }
+    }
     // A and B by the letters printed on the buttons, whatever position SDL gives them.
     const SDL_GamepadButton a = button_labelled(pad, SDL_GAMEPAD_BUTTON_LABEL_A, SDL_GAMEPAD_BUTTON_EAST);
     const SDL_GamepadButton b = button_labelled(pad, SDL_GAMEPAD_BUTTON_LABEL_B, SDL_GAMEPAD_BUTTON_SOUTH);
@@ -1085,11 +1675,15 @@ void update_input() {
     }
     if (pressed[SDL_GAMEPAD_BUTTON_BACK]) {
         sOpen = !sOpen;
+        sRunBoost = false;  // L is menu input while the menu is open
+        sLDownMs = 0;
+        sTab = kTabHome;  // the menu always opens on the list of pages
         sSelected = 0;
         sMapPage = false;
         return;
     }
     if (!sOpen) {
+        update_play_buttons(pad, down, b);
         return;
     }
     if (sMapPage) {
@@ -1097,21 +1691,57 @@ void update_input() {
         return;
     }
     int count = 0;
+    int tabs[kTabCount];
+    const int tabCount = visible_tabs(tabs);
+    int tabAt = 0;  // sTab's place among the shown pages (tabCount on the list or if it is no longer shown)
+    while (tabAt < tabCount && tabs[tabAt] != sTab) {
+        ++tabAt;
+    }
+    if (sTab != kTabHome && tabAt == tabCount) {
+        sTab = kTabHome;
+        sSelected = 0;
+    }
     const int* items = tab_items(sTab, &count);
-    const int item = items[sSelected < count ? sSelected : 0];
-    if (pressed[b]) {
-        sOpen = false;
-    } else if (sShowDebug &&  // L / R switch tabs only when the Debug tab is shown
+    // The Mods page loses rows when a mod is turned off: keep the cursor on a row.
+    sSelected = sSelected < count ? sSelected : count - 1;
+    const int item = items[sSelected];
+    if (pressed[b] || (pressed[a] && item == kItemClose)) {
+        // B, or A on Close / Back: a page goes back to the list, on the row of the page it left; the list
+        // closes the menu.
+        if (sTab == kTabHome) {
+            sOpen = false;
+        } else {
+            const int left = kItemTabBase + sTab;
+            sTab = kTabHome;
+            const int* list = tab_items(kTabHome, &count);
+            sSelected = 0;
+            while (sSelected < count - 1 && list[sSelected] != left) {
+                ++sSelected;
+            }
+        }
+    } else if (sTab != kTabHome && tabCount > 1 &&  // L / R step to the previous / next shown page
                (pressed[SDL_GAMEPAD_BUTTON_LEFT_SHOULDER] || pressed[SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER])) {
-        sTab = 1 - sTab;
+        sTab = tabs[(tabAt + (pressed[SDL_GAMEPAD_BUTTON_LEFT_SHOULDER] ? tabCount - 1 : 1)) % tabCount];
         sSelected = 0;
     } else if (pressed[SDL_GAMEPAD_BUTTON_DPAD_UP]) {
         sSelected = (sSelected + count - 1) % count;
     } else if (pressed[SDL_GAMEPAD_BUTTON_DPAD_DOWN]) {
         sSelected = (sSelected + 1) % count;
+    } else if (pressed[a] && is_tab_row(item)) {
+        sTab = item - kItemTabBase;  // enter that page
+        sSelected = 0;
     } else if (pressed[a] || pressed[SDL_GAMEPAD_BUTTON_DPAD_LEFT] || pressed[SDL_GAMEPAD_BUTTON_DPAD_RIGHT]) {
-        if (item == kItemClose) {
-            sOpen = !pressed[a];
+        if (is_tab_row(item) || item == kItemClose) {
+            // Left / Right do nothing on the list's rows or on Close / Back (A is handled above)
+        } else if (is_mod_row(item)) {
+            // A, Left or Right flip the row: the mod's on/off (at next start) or one of its toggles (at once).
+            const int mod = (item - kItemModBase) / kModRowStride;
+            const int row = (item - kItemModBase) % kModRowStride;
+            if (row == 0) {
+                sfaModsSetEnabled(mod, !sfaModsEnabled(mod));
+            } else {
+                sfaModsSetToggle(mod, row - 1, !sfaModsToggleValue(mod, row - 1));
+            }
         } else if (item == kItemRestart) {
             if (pressed[a]) {
                 save_settings();  // already saved on each change; again in case, before the process ends
@@ -1144,9 +1774,10 @@ void update_fps() {
     }
 }
 
-// FPS counter in the top-left corner on a translucent box. With the small profiler on, the same box also
-// shows "PROF" and the sampler count since the last profile dump (it keeps rising, so you can see it runs);
-// with only the small profiler on (FPS off), the box holds just that tag.
+// FPS counter at the top centre of the screen, text only (no box; a dark drop shadow keeps it readable on
+// bright scenes). With the small profiler on, the same line also shows "PROF" and the sampler count since the
+// last profile dump (it keeps rising, so you can see it runs); with only the small profiler on (FPS off), the
+// line holds just that tag.
 void draw_fps(bool fps, bool prof) {
     char text[64];
     unsigned long long samples = 0;
@@ -1163,10 +1794,9 @@ void draw_fps(bool fps, bool prof) {
     }
     ImDrawList* list = ImGui::GetForegroundDrawList();
     const float size = 28.0f;
-    const ImVec2 pos(16.0f, 12.0f);
     const ImVec2 extent = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
-    list->AddRectFilled(ImVec2(pos.x - 6, pos.y - 3), ImVec2(pos.x + extent.x + 6, pos.y + extent.y + 3),
-                        IM_COL32(0, 0, 0, 150), 6.0f);
+    const ImVec2 pos((ImGui::GetIO().DisplaySize.x - extent.x) * 0.5f, 12.0f);  // centred on the screen width
+    list->AddText(ImGui::GetFont(), size, ImVec2(pos.x + 2, pos.y + 2), IM_COL32(0, 0, 0, 200), text);  // shadow
     list->AddText(ImGui::GetFont(), size, pos, IM_COL32(255, 255, 255, 255), text);
 }
 
@@ -1288,14 +1918,14 @@ void draw_panel(const char* title, const char* tabs, const PanelRow* rows, int r
         (rows[i].pinned ? pinUnits : bodyUnits) += rowUnits(rows[i]);
     }
     float units = std::max(bodyUnits + pinUnits, minUnits);
-    // Row height: at most 6.2% of the screen, smaller when the panel would not fit 94% of its height, but
+    // Row height: at most 6.8% of the screen, smaller when the panel would not fit 94% of its height, but
     // never under 5%: past that the panel stops growing and the body scrolls instead.
     const float total = units + kTopBar + kBottomBar + 2.0f * kPadRows;
-    const float rh = std::max(display.y * 0.05f, std::min(display.y * 0.062f, display.y * 0.94f / total));
+    const float rh = std::max(display.y * 0.05f, std::min(display.y * 0.068f, display.y * 0.94f / total));
     units = std::min(units, display.y * 0.94f / rh - kTopBar - kBottomBar - 2.0f * kPadRows);
-    const float font = rh * 0.74f;
+    const float font = rh * 0.84f;  // larger text for readability (was 0.74 of the row)
     const float infoFont = font * 0.8f;
-    const float titleFont = rh * 0.72f;
+    const float titleFont = rh * 0.78f;
     const float pad = font * 0.6f;
     const float side = rh * 0.45f;
 
@@ -1316,26 +1946,38 @@ void draw_panel(const char* title, const char* tabs, const PanelRow* rows, int r
     list->AddRectFilledMultiColor(o0, o1, IM_COL32(168, 174, 182, 250), IM_COL32(168, 174, 182, 250),
                                   IM_COL32(78, 83, 90, 250), IM_COL32(78, 83, 90, 250));
     list->AddRect(o0, o1, IM_COL32(22, 25, 30, 255), 0.0f, 0, 3.0f);
-    list->AddRect(ImVec2(o0.x + 3, o0.y + 3), ImVec2(o1.x - 3, o1.y - 3), IM_COL32(215, 220, 228, 120), 0.0f, 0, 1.5f);
+    list->AddRect(ImVec2(o0.x + 3, o0.y + 3), ImVec2(o1.x - 3, o1.y - 3), IM_COL32(215, 220, 228, 120), 0.0f, 0,
+                  1.5f);
     // Darker grooves along the side rails and across the bars, like the frame's panel seams.
     const ImU32 groove = IM_COL32(50, 54, 60, 160);
     list->AddLine(ImVec2(o0.x + side * 0.5f, i0.y), ImVec2(o0.x + side * 0.5f, i1.y), groove, 2.0f);
     list->AddLine(ImVec2(o1.x - side * 0.5f, i0.y), ImVec2(o1.x - side * 0.5f, i1.y), groove, 2.0f);
 
     // Title plate on the right of the top bar, raised: lighter gradient, dark outline, title right-aligned.
-    const float plateW = text_width(titleFont, title) + font * 1.6f;
+    // With a tab strip on the left (now also in release builds, for the Mods tab) a long title, e.g. the
+    // French one, is drawn smaller so the two never overlap.
+    float titleSize = titleFont;
+    if (tabs != nullptr) {
+        const float room = inner - text_width(titleFont, tabs) - font * 2.0f;
+        const float need = text_width(titleFont, title) + font * 1.6f;
+        if (need > room && room > 0.0f) {
+            titleSize = titleFont * room / need;
+        }
+    }
+    const float plateW = text_width(titleSize, title) + font * 1.6f;
     const ImVec2 p0(o1.x - side * 0.6f - plateW, o0.y + kTopBar * rh * 0.12f);
     const ImVec2 p1(o1.x - side * 0.6f, o0.y + kTopBar * rh * 0.88f);
     list->AddRectFilledMultiColor(p0, p1, IM_COL32(200, 205, 212, 255), IM_COL32(200, 205, 212, 255),
                                   IM_COL32(110, 116, 124, 255), IM_COL32(110, 116, 124, 255));
     list->AddRect(p0, p1, IM_COL32(30, 33, 38, 255), 0.0f, 0, 2.0f);
-    const float titleY = (p0.y + p1.y - titleFont) * 0.5f;
-    list->AddText(ImGui::GetFont(), titleFont, ImVec2(p1.x - font * 0.8f - text_width(titleFont, title) + 2, titleY + 2),
+    const float titleY = (p0.y + p1.y - titleSize) * 0.5f;
+    list->AddText(ImGui::GetFont(), titleSize, ImVec2(p1.x - font * 0.8f - text_width(titleSize, title) + 2, titleY + 2),
                   IM_COL32(20, 22, 26, 220), title);
-    list->AddText(ImGui::GetFont(), titleFont, ImVec2(p1.x - font * 0.8f - text_width(titleFont, title), titleY), kTextWhite,
+    list->AddText(ImGui::GetFont(), titleSize, ImVec2(p1.x - font * 0.8f - text_width(titleSize, title), titleY), kTextWhite,
                   title);
+    const float tabsY = (p0.y + p1.y - titleFont) * 0.5f;  // the strip keeps the full size
     if (tabs != nullptr) {
-        shadow_text(list, titleFont, ImVec2(i0.x + font * 0.4f, titleY), kTextWhite, tabs);
+        shadow_text(list, titleFont, ImVec2(i0.x + font * 0.4f, tabsY), kTextWhite, tabs);
     }
 
     // Green screen: translucent gradient, faint scanlines every 3 px (at 720p), recessed dark edge.
@@ -1345,7 +1987,8 @@ void draw_panel(const char* title, const char* tabs, const PanelRow* rows, int r
     for (float y = i0.y + step; y < i1.y; y += step) {
         list->AddLine(ImVec2(i0.x, y), ImVec2(i1.x, y), IM_COL32(0, 40, 0, 28), 1.0f);
     }
-    list->AddRect(ImVec2(i0.x - 1, i0.y - 1), ImVec2(i1.x + 1, i1.y + 1), IM_COL32(18, 20, 24, 255), 0.0f, 0, 3.0f);
+    list->AddRect(ImVec2(i0.x - 1, i0.y - 1), ImVec2(i1.x + 1, i1.y + 1), IM_COL32(18, 20, 24, 255), 0.0f, 0,
+                  3.0f);
 
     // Rivets in the corners and indicator lights in the middle of the top and bottom edges.
     const float rr = side * 0.28f;
@@ -1529,34 +2172,69 @@ void draw_map_page() {
 }
 
 // The options menu: the current tab's rows. With the Debug tab hidden (the default) the title is the game's
-// name and there are no tabs; testing builds show "SFA-NX" with the GAME / DEBUG tabs switched by L / R.
+// name; the tab strip (L / R) shows when there is more than one tab: MODS with a built-in mod present, and
+// DEBUG in testing builds, which also title the panel "SFA-NX".
 void draw_menu() {
     if (sMapPage) {
         draw_map_page();
         return;
     }
-    // Title Case like the game's own menus.
-    const char* labels[kItemCount] = {"Show FPS",      "Invert Look",   "Rumble",        "Profiler",
-                                      "Threads",       "Audio Thread",         "Frame Overlap", "Frame Step",
-                                      "Pacing",        "Renderer",
-                                      "GPU Clock",     "Render Compression",   "Z-Cull",        "Texture BC1",   "HD Textures",   "Docked Resolution", "Widescreen HUD",
-                                      "Language",      "Button Mapping", "Shader Tour",         "Clear Shader Cache", "Shader Pack", "Updates",        "Extra Logging",
-                                      "Restart",       "Close"};
     const bool values[kItemCount] = {sShowFps, sInvertLook, sRumble, sfaProfEnabled() != 0, false,
                                      fhAIThreaded() != 0, aurora_frame_overlap(), sWholeSteps, false, false,
                                      false, false, sZcull,
                                      sTexBc1, sHdTextures, false, fhHudAspectEnabled() != 0, false, false, false, false,
-                                     sShaderPack, false, sfa_log_extra() != 0, false, false};
+                                     sShaderPack, false, sfa_log_extra() != 0,
+                                     sRumbleBlur, sFreeAim, sAimSlowdown, false, sFastClimb, sWallJump, sAutoSave, false,
+                                     sFreezeCrosshair, false, sQuickTurn, sFreeCamera, sSpellPad, false,
+                                     false, false, false};
+    // Reserve the tallest shown page's height (the list and the fixed pages; the Mods page only while it is
+    // open, as it can be long) plus a Restart row, so moving between pages or a Restart row appearing does
+    // not resize the panel. Worked out first: tab_items reuses one buffer for the list and the Mods page.
+    int shown[kTabCount];
+    const int tabCount = visible_tabs(shown);
+    int tallest = 0;
+    for (int t = kTabHome; t < kTabCount; ++t) {
+        if ((t != kTabMods || sTab == kTabMods) && (t != kTabDebug || sShowDebug)) {
+            int n = 0;
+            tab_items(t, &n);
+            tallest = std::max(tallest, n);
+        }
+    }
+    tallest += restart_pending() ? 0 : 1;
     PanelRow rows[kMaxPanelRows];
     int count = 0;
     const int* items = tab_items(sTab, &count);
-    // The Game tab follows the game's language; the Debug tab stays English.
-    auto T = [](const char* english) { return sTab == 0 ? tr(english) : english; };
+    // The list and the pages follow the game's language (mod names stay as the mod gives them); the Debug
+    // page stays English.
+    auto T = [](const char* english) { return sTab != kTabDebug ? tr(english) : english; };
+    // Mods tab toggle labels, indented under their mod; they must outlive draw_panel below.
+    static char modLabels[kMaxPanelRows][64];
     for (int row = 0; row < count; ++row) {
         const int i = items[row];
         PanelRow& r = rows[row];
-        r.label = T(labels[i]);
         r.selected = row == sSelected;
+        if (is_mod_row(i)) {
+            // "<mod name>  On / Off (restart)", then each toggle "   <label>  On / Off" while the mod is on.
+            const int mod = (i - kItemModBase) / kModRowStride;
+            const int sub = (i - kItemModBase) % kModRowStride;
+            if (sub == 0) {
+                r.label = T(sfaModsName(mod));  // translated when it is one of the built-in mods' names
+                // "(restart)" until the next start, whichever way it was flipped.
+                std::snprintf(r.value, sizeof(r.value), "%s%s", T(sfaModsEnabled(mod) ? "On" : "Off"),
+                              sfaModsEnabled(mod) != sfaModsBootEnabled(mod) ? T("  (restart)") : "");
+            } else {
+                std::snprintf(modLabels[row], sizeof(modLabels[row]), "   %s", T(sfaModsToggleName(mod, sub - 1)));
+                r.label = modLabels[row];
+                std::snprintf(r.value, sizeof(r.value), "%s", T(sfaModsToggleValue(mod, sub - 1) ? "On" : "Off"));
+            }
+            continue;
+        }
+        if (is_tab_row(i)) {
+            r.label = T(kTabNames[i - kItemTabBase]);  // a page's name on the list
+            continue;
+        }
+        // Close ends the list; on a page the same row is "Back" (to the list).
+        r.label = T(i == kItemClose && sTab != kTabHome ? "Back" : kItemLabels[i]);
         // Restart / Close set apart at the bottom, like the game's "Exit To Desktop" (one gap above both).
         r.gapBefore = i == kItemRestart || (i == kItemClose && (row == 0 || items[row - 1] != kItemRestart));
         r.pinned = i == kItemRestart || i == kItemClose;  // fixed to the bottom, never scrolled
@@ -1625,21 +2303,30 @@ void draw_menu() {
             updater_status(v, vs < 40 ? vs : 40);
         } else if (i == kItemShaderCache) {
             std::snprintf(v, vs, "%s", sClearShaders ? "At next start" : "");
+        } else if (i == kItemAimSensitivity) {
+            std::snprintf(v, vs, "< %d%% >", sAimSensitivity);
+        } else if (i == kItemCrosshairColor) {
+            std::snprintf(v, vs, "< %s >", T(kCrosshairNames[sCrosshairColor]));
+        } else if (i == kItemFastRun) {
+            if (sFastRun == 0) {
+                std::snprintf(v, vs, "< %s >", T("Off"));
+            } else {
+                std::snprintf(v, vs, "< %d%% >", kFastRunPercent[sFastRun]);
+            }
+        } else if (i == kItemHudEdge) {
+            std::snprintf(v, vs, "< %s >", T(kHudEdgeNames[fhHudEdgeLevel()]));
+        } else if (i == kItemMinimapOpacity) {
+            std::snprintf(v, vs, "< %d%% >", sMinimapOpacity);
         } else {
             std::snprintf(v, vs, "%s", T(values[i] ? "On" : "Off"));
         }
     }
-    // Reserve the tallest tab's height (Debug when shown) plus the Restart row, so switching tabs or a
-    // Restart row appearing does not resize the panel.
-    const int tallest = 1 + (sShowDebug ? static_cast<int>(sizeof(kDebugItems) / sizeof(kDebugItems[0]))
-                                        : static_cast<int>(sizeof(kGameItems) / sizeof(kGameItems[0])));
-    char tabs[40] = "";
-    if (sShowDebug) {
-        std::snprintf(tabs, sizeof(tabs), "L  %s  %s  R", sTab == 0 ? "[GAME]" : " GAME ", sTab == 1 ? "[DEBUG]" : " DEBUG ");
-    }
+    // An open page's name on the left of the top bar, between the L / R it steps with: "L  Controls  R".
+    char tabs[64];
+    std::snprintf(tabs, sizeof(tabs), tabCount > 1 ? "L  %s  R" : "%s", sTab != kTabHome ? T(kTabNames[sTab]) : "");
     const PanelHint hints[] = {{"B", kButtonRed, T("-Back")}, {"A", kButtonGreen, T("-Select")}};
-    draw_panel(sShowDebug ? "SFA-NX OPTIONS" : tr("STAR FOX ADVENTURES OPTIONS"), sShowDebug ? tabs : nullptr, rows, count,
-               hints, 2, static_cast<float>(tallest) + kGapRows);
+    draw_panel(sShowDebug ? "SFA-NX OPTIONS" : tr("STAR FOX ADVENTURES OPTIONS"), sTab != kTabHome ? tabs : nullptr,
+               rows, count, hints, 2, static_cast<float>(tallest) + kGapRows);
 }
 
 // The shader pack offer (see sOffer): three lines of text, then the choices or the updater's progress.
@@ -1796,6 +2483,65 @@ extern "C" void sfaSwitchMenuFrame(void) {
 // Read by the game's camera and flight code (player.c, the Arwing and cloud-run objects, camera DLL 68)
 // to flip the vertical look direction.
 extern "C" int sfaSwitchInvertLook(void) { return sInvertLook ? 1 : 0; }
+// Gameplay tweaks for the game code (Mods tab); see the kItemRumbleBlur.. comments for where each is used.
+extern "C" int sfaTweakRumbleBlur(void) { return sRumbleBlur ? 1 : 0; }
+extern "C" int sfaTweakFreeAim(void) { return sFreeAim ? 1 : 0; }
+extern "C" int sfaTweakAimSlowdown(void) { return sAimSlowdown ? 1 : 0; }
+extern "C" float sfaTweakAimSensitivity(void) { return static_cast<float>(sAimSensitivity) / 100.0f; }
+extern "C" int sfaTweakFastClimb(void) { return sFastClimb ? 1 : 0; }
+extern "C" int sfaTweakWallJump(void) { return sWallJump ? 1 : 0; }
+extern "C" int sfaTweakAutoSave(void) { return sAutoSave ? 1 : 0; }
+// Crosshair Colour as kCrosshairTintOn | 0xRRGGBB, 0 for the texture's own colours (dlls/engine/0/0.c
+// GameUI_hudDraw). The flag bit lets black through as a real colour.
+extern "C" unsigned sfaTweakCrosshairColor(void)
+{
+    return sCrosshairColor == 0 ? 0u : (kCrosshairTintOn | kCrosshairRgb[sCrosshairColor]);
+}
+extern "C" int sfaTweakFreezeCrosshair(void) { return sFreezeCrosshair ? 1 : 0; }
+// Extra buttons (update_play_buttons). Fast run: Fox's top speed factor this frame (1 when L is not held).
+extern "C" float sfaRunBoost(void) { return sRunBoost ? kFastRunPercent[sFastRun] / 100.0f : 1.0f; }
+// Quick turn: 1 once per tap of L (player.c turns Fox round when it can, on foot).
+extern "C" int sfaQuickTurnTake(void) {
+    const int t = sTurnPending > 0;
+    sTurnPending = 0;
+    return t;
+}
+// Free camera: 1 while on, with the right stick (-1..1, down positive) in x / y. Camera DLL 66.
+extern "C" int sfaFreeCamStick(float* x, float* y) {
+    *x = sFreeCamX;
+    *y = sFreeCamY;
+    return sFreeCamOn ? 1 : 0;
+}
+// Called by the normal follow camera (DLL 66) every update: the free camera is only offered while it runs.
+extern "C" void sfaFreeCamTick(void) { sNormalCamFrame = sFrameNo; }
+// D-Pad Spells panel open: the game hides the minimap (gameloop_main.c).
+extern "C" int sfaSpellPadOpen(void) { return sSpellOpen ? 1 : 0; }
+// Minimap Opacity in percent (0..100), read by Minimap_update (dlls/engine/49) every frame.
+extern "C" int sfaMinimapOpacity(void) { return sMinimapOpacity; }
+// What the game draws round the minimap's D-Pad icon while D-Pad Spells is open (dlls/engine/49
+// sfaMinimapDrawSpellPad, in the game's own HUD font): each direction's (Up, Right, Down, Left) translated short
+// name or NULL, the direction whose spell is on Y (-1 none), the directions to draw grey (bit d: Tricky commands
+// he cannot do right now), and the page in view (1 or 2; 0 with one page or on Tricky's page).
+extern "C" void sfaSpellPadLabels(const char* names[4], int* yellowDir, int* greyMask, int* page) {
+    *yellowDir = -1;
+    *greyMask = 0;
+    *page = 0;
+    if (sSpellTricky) {
+        for (int d = 0; d < 4; ++d) {
+            names[d] = (sTrickyOwned >> d & 1) ? tr(kTrickyShort[d]) : nullptr;
+        }
+        *greyMask = sTrickyOwned & ~sTrickyUsable;
+        return;
+    }
+    for (int d = 0; d < 4; ++d) {
+        const int at = spell_at(sSpellPage, d);
+        names[d] = at >= 0 ? tr(kSpellShort[sSpellRows[at]]) : nullptr;
+        if (at >= 0 && at == sSpellY) {
+            *yellowDir = d;
+        }
+    }
+    *page = sSpellTwoPages ? sSpellPage + 1 : 0;
+}
 
 // Accessors for other modules: ini values, frame step mode (game/src/main/pi_videoinit.c) and vsync pacing (vsync_switch.cpp).
 extern "C" int sfaSwitchMenuIniValue(const char* key, int def) { return ini_value(key, def); }
@@ -1825,6 +2571,14 @@ extern "C" void sfaSwitchMenuFilterPad(void* status) {
     }
     sLastStatus = pads[0];
     if (!sOpen && sOffer == 0) {
+        // Extra buttons (update_play_buttons): buttons a mode uses do not also reach the game
+        if (pads[0].err == PAD_ERR_NONE) {
+            pads[0].button &= static_cast<u16>(~sStripBits);
+            if (sStripStick) {
+                pads[0].substickX = 0;
+                pads[0].substickY = 0;
+            }
+        }
         return;
     }
     for (int i = 0; i < PAD_CHANMAX; ++i) {

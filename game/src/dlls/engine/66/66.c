@@ -993,6 +993,91 @@ void CameraModeNormal_free(CameraObject* camera) {
     gCameraModeNormalState->wallAvoidanceFlags.savedActive = 0;
 }
 
+#ifdef __SWITCH__
+// SFA-NX extra buttons (switch/src/switch_menu.cpp update_play_buttons) on the normal follow camera:
+//   Free Camera (right stick press): the right stick orbits the camera round Fox (x) and raises / lowers it (y).
+//   Quick Turn (tap L, player.c) and leaving the free camera: the camera swings round behind Fox over a few frames.
+// The camera keeps the distance the follow code gave it; only its direction round the target and, for the free
+// camera, its height change. Everything after (collision traces, pitch, yaw from the position) runs as before.
+int sfaFreeCamStick(float* x, float* y); // switch_menu.cpp: 1 while the free camera is on
+void sfaFreeCamTick(void);               // switch_menu.cpp: the normal camera ran this frame
+int sfaSwitchInvertLook(void);           // switch_menu.cpp Invert Look
+float atan2f(float y, float x);          // newlib libm
+static f32 sSfaSnapLeft;                 // frames left of a swing behind the target, 0 none
+static f32 sSfaFreeCamHeight;            // free camera: height above the target's feet
+static u8 sSfaFreeCamWasOn;
+
+// Starts a swing behind the camera's target lasting `frames` frames (a new call restarts it).
+void sfaCameraSnapBehind(int frames)
+{
+    sSfaSnapLeft = (f32)frames;
+}
+
+// Turns the camera round the target, in local (parent) space, after CameraModeNormal_follow.
+static void sfaCameraOrbit(CameraObject* camera, GameObject* target)
+{
+    f32 rx = camera->anim.localPosX - target->anim.localPosX;
+    f32 rz = camera->anim.localPosZ - target->anim.localPosZ;
+    f32 r = sqrtf(rx * rx + rz * rz);
+    f32 sx, sy;
+    f32 ang;
+    f32 d;
+    f32 step;
+    int on = sfaFreeCamStick(&sx, &sy);
+
+    sfaFreeCamTick();
+    if (r < 1.0f) {
+        return;
+    }
+    // The camera's bearing from the target, in the convention of camcontrol_getTargetPosition: the camera
+    // sits at target + (sin a, cos a) * distance, and a = the target's rotX puts it behind the target.
+    ang = atan2f(rx, rz);
+    if (on) {
+        sSfaSnapLeft = 0.0f;
+        ang += 0.045f * sx * timeDelta;  // about 2.7 radians a second at full tilt
+    } else if (sSfaSnapLeft > 0.0f) {
+        d = 3.1415927f * (f32)target->anim.rotX / 32768.0f - ang;
+        while (d > 3.1415927f) {
+            d -= 6.2831853f;
+        }
+        while (d < -3.1415927f) {
+            d += 6.2831853f;
+        }
+        // An equal share of what is left per frame, so it arrives in the given frames whatever the frame step
+        step = timeDelta >= sSfaSnapLeft ? 1.0f : timeDelta / sSfaSnapLeft;
+        ang += d * step;
+        sSfaSnapLeft -= timeDelta;
+    } else {
+        return;
+    }
+    camera->anim.localPosX = target->anim.localPosX + mathSinf(ang) * r;
+    camera->anim.localPosZ = target->anim.localPosZ + mathCosf(ang) * r;
+}
+
+// Free camera height, after CameraModeNormal_updateSlide (which would pull it back to its usual band). Stick
+// up lowers the camera to look up, like the game's other look controls; Invert Look flips it.
+static void sfaCameraFreeHeight(CameraObject* camera, GameObject* target)
+{
+    f32 sx, sy;
+    int on = sfaFreeCamStick(&sx, &sy);
+
+    if (!on) {
+        sSfaFreeCamWasOn = 0;
+        return;
+    }
+    if (!sSfaFreeCamWasOn) {
+        sSfaFreeCamHeight = camera->anim.worldPosY - target->anim.worldPosY;
+        sSfaFreeCamWasOn = 1;
+    }
+    if (sfaSwitchInvertLook()) {
+        sy = -sy;
+    }
+    sSfaFreeCamHeight += 1.5f * sy * timeDelta;
+    sSfaFreeCamHeight = sSfaFreeCamHeight < 5.0f ? 5.0f : (sSfaFreeCamHeight > 140.0f ? 140.0f : sSfaFreeCamHeight);
+    camera->anim.worldPosY = target->anim.worldPosY + sSfaFreeCamHeight;
+}
+#endif
+
 void CameraModeNormal_update(CameraObject* camera) {
     GameObject* target[1];
     float fa;
@@ -1046,11 +1131,17 @@ void CameraModeNormal_update(CameraObject* camera) {
     CameraModeNormal_updateSettings(camera);
     CameraModeNormal_updateWallAvoidance(camera, target[0]);
     CameraModeNormal_follow(camera, &target[0]->anim);
+#ifdef __SWITCH__
+    sfaCameraOrbit(camera, target[0]);  // SFA-NX: free camera / swing behind Fox (see above)
+#endif
     Obj_TransformLocalPointToWorld(camera->anim.localPosX, camera->anim.localPosY, camera->anim.localPosZ,
                                    &camera->anim.worldPosX, &camera->anim.worldPosY, &camera->anim.worldPosZ,
                                    camera->anim.parent);
     CameraModeNormal_updateSlide(camera, target[0], gCameraModeNormalState->verticalUpperBound,
                                  gCameraModeNormalState->verticalLowerBound);
+#ifdef __SWITCH__
+    sfaCameraFreeHeight(camera, target[0]);  // SFA-NX: free camera height
+#endif
     CameraModeNormal_updateVerticalBounds(camera, 1, 8, &gCameraModeNormalState->verticalUpperBound,
                                           &gCameraModeNormalState->verticalLowerBound);
     if (gCameraModeNormalState->wallAvoidanceFlags.active == 0) {

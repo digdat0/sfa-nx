@@ -687,8 +687,25 @@ static void gameUpdate(void)
             curUiDllDraw(0, 0, 0, 0);
         }
         // SFA-NX: the minimap and its compass are the bottom-left panel (widescreen HUD correction)
-        fhHudPush(FH_HUD_LEFT);
+        fhHudPush(FH_HUD_LEFT | FH_HUD_BOTTOM);
+#ifdef __SWITCH__
+        {
+            // SFA-NX D-Pad Spells (switch/src/switch_menu.cpp): its panel takes the minimap's corner while open
+            extern int sfaSpellPadOpen(void);
+            extern void sfaMinimapDrawSpellPad(void);
+            if (!sfaSpellPadOpen())
+            {
+                gMinimapInterface->vtable->update();
+            }
+            else
+            {
+                // The minimap's own D-Pad icon with the spell names round it, in the game's HUD font (49.c)
+                sfaMinimapDrawSpellPad();
+            }
+        }
+#else
         gMinimapInterface->vtable->update();
+#endif
         fhHudPop();
         if (gGameLoopButtonObjectCount == 0)
         {

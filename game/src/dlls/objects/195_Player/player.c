@@ -122,6 +122,25 @@
 #include "track/intersect_render_setup.h"
 #ifdef __SWITCH__
 int sfaSwitchInvertLook(void);
+// SFA-NX gameplay tweaks (switch/src/switch_menu.cpp, Mods tab), read every frame so they apply at once.
+int sfaTweakFreeAim(void);
+int sfaTweakAimSlowdown(void);
+int sfaTweakFreezeCrosshair(void); // switch/src/switch_menu.cpp: crosshair while Freeze Blast is selected
+float sfaTweakAimSensitivity(void);
+int sfaTweakFastClimb(void);
+int sfaTweakWallJump(void);
+// SFA-NX extra buttons (switch/src/switch_menu.cpp update_play_buttons): L, which the GameCube pad did not have.
+float sfaRunBoost(void);              // Fast Run: top speed factor while L is held, 1 otherwise
+int sfaQuickTurnTake(void);           // Quick Turn: 1 once per tap of L
+void sfaCameraSnapBehind(int frames); // camera DLL 66: swing the camera round behind Fox
+static int sSfaTurnLockFrames;        // frames after a quick turn that the heading stays put (see below)
+// Free Aim: cursor travel per frame (in -1..1 aim units) at full stick and 100 % sensitivity, so a full
+// push crosses from the centre to the edge in about half a second.
+#define SFA_FREE_AIM_RATE 0.03f
+// Aim Slowdown: cursor speed while Z is held.
+#define SFA_AIM_SLOWDOWN 0.35f
+// Fast Climbing: wall and ladder climbing animation speed factor.
+#define SFA_FAST_CLIMB 1.5f
 #endif
 
 #define CLAMP_EXPR(value, low, high) ((value) < (low) ? (low) : ((value) > (high) ? (high) : (value)))
@@ -4355,6 +4374,49 @@ int playerStateAimStaff(GameObject* obj, PlayerState* state, f32 fv) {
         }
 #endif
         c = (t < -1.0f) ? -1.0f : ((t > 1.0f) ? 1.0f : t);
+#ifdef __SWITCH__
+        {
+            // SFA-NX aim tweaks (Mods tab). The original eases the cursor toward the stick's position at
+            // rate 0.1, so it snaps back to the centre when the stick is let go. Aim Sensitivity scales the
+            // speed, Aim Slowdown cuts it while Z is held, and Free Aim makes the stick move the cursor
+            // instead, which then stays where it was left (clamped to the -1..1 range).
+            f32 speed = sfaTweakAimSensitivity();
+            f32 stickX;
+            if (sfaTweakAimSlowdown() && (inner->buttonsHeld & PAD_TRIGGER_Z) != 0) {
+                speed *= SFA_AIM_SLOWDOWN;
+            }
+            t = state->baddie.moveInputX / 56.0f;
+            stickX = (t < -1.0f) ? -1.0f : ((t > 1.0f) ? 1.0f : t);
+            if (sfaTweakFreeAim()) {
+                f32 z = inner->aimInputZ + c * SFA_FREE_AIM_RATE * speed * timeDelta;
+                f32 x = inner->aimInputX + stickX * SFA_FREE_AIM_RATE * speed * timeDelta;
+                inner->aimInputZ = (z < -1.0f) ? -1.0f : ((z > 1.0f) ? 1.0f : z);
+                inner->aimInputX = (x < -1.0f) ? -1.0f : ((x > 1.0f) ? 1.0f : x);
+            } else {
+                f32 rate = 0.1f * speed;
+                rate = rate > 1.0f ? 1.0f : rate;
+                inner->aimInputZ = inner->aimInputZ + interpolate(c - inner->aimInputZ, rate, timeDelta);
+                inner->aimInputX = inner->aimInputX + interpolate(stickX - inner->aimInputX, rate, timeDelta);
+            }
+            t = inner->aimInputX;
+            if (t > 0.0f) {
+                spin = t - 0.75f;
+                if (spin < 0.0f) {
+                    spin = 0.0f;
+                }
+            } else {
+                spin = 0.75f + t;
+                if (spin > 0.0f) {
+                    spin = 0.0f;
+                }
+            }
+            // With Free Aim a cursor left near the side would keep turning the player (the original turns
+            // while the cursor is past 0.75): turn only while the stick still pushes that way.
+            if (sfaTweakFreeAim() && spin * stickX <= 0.0f) {
+                spin = 0.0f;
+            }
+        }
+#else
         inner->aimInputZ = inner->aimInputZ + interpolate(c - inner->aimInputZ, 0.1f, timeDelta);
         t = state->baddie.moveInputX / 56.0f;
         c = (t < -1.0f) ? -1.0f : ((t > 1.0f) ? 1.0f : t);
@@ -4371,6 +4433,7 @@ int playerStateAimStaff(GameObject* obj, PlayerState* state, f32 fv) {
                 spin = 0.0f;
             }
         }
+#endif
         a = inner->aimInputZ;
         if (a > 0.0f) {
             Object_ObjAnimSetSecondaryBlendMove((ObjAnimComponent*)obj, 0x441, (int)(16384.0f * a));
@@ -4380,7 +4443,15 @@ int playerStateAimStaff(GameObject* obj, PlayerState* state, f32 fv) {
         inner->bodyLeanHalf = -10240.0f * inner->aimInputX;
         objFindJointPoseVector(obj, 9);
         inner->flags360 &= ~PLAYER_FLAG_AIM_READY;
+#ifdef __SWITCH__
+        // SFA-NX Freeze Blast Crosshair (- menu, Controls): the original shows the crosshair only while Fire
+        // Blaster is the selected spell, so it went away after the first Freeze Blast. The ice beam follows
+        // the staff, which turns with the same aim input, so the crosshair marks about where it goes.
+        if (gPlayerSelectedItem == GAMEBIT_STAFF_ABILITY_FIRE_BLASTER ||
+            (sfaTweakFreezeCrosshair() && gPlayerSelectedItem == GAMEBIT_STAFF_ABILITY_FREEZE_BLAST)) {
+#else
         if (gPlayerSelectedItem == GAMEBIT_STAFF_ABILITY_FIRE_BLASTER) {
+#endif
             f32 bv;
             f32 av;
             int res;
@@ -6598,6 +6669,20 @@ int playerStateClimbWall(GameObject* obj, PlayerState* stateArg) {
         gPlayerCurrentMoveId = 0x10;
         ObjHits_MarkObjectPositionDirty(&obj->anim);
     }
+#ifdef __SWITCH__
+    // SFA-NX Wall Jump (Mods tab): the A icon shows "jump" while climbing, and A lets go of the wall (back to
+    // the idle state, so the player falls). Not on the first frame on the wall or during a cut scene. The
+    // player is marked as in water (flags3F0.b20) for that frame only, which keeps the wall from being
+    // grabbed again at once; the game clears it again on the next frame's water check.
+    else if (sfaTweakWallJump() && getCurSeqNo() == 0) {
+        setAButtonIcon(3);
+        if ((inner->buttonsJustPressed & PAD_BUTTON_A) != 0) {
+            buttonDisable(0, PAD_BUTTON_A);
+            inner->flags3F0.b20 = 1;
+            return 1;
+        }
+    }
+#endif
     {
         PlayerState* player = obj->extra;
         player->flags360 = player->flags360 & ~2LL;
@@ -6896,6 +6981,13 @@ int playerStateClimbWall(GameObject* obj, PlayerState* stateArg) {
         playerPlayClimbingSound(obj, stateArg);
         break;
     }
+#ifdef __SWITCH__
+    // SFA-NX Fast Climbing (Mods tab): the climbing animations drive the movement, so playing them faster
+    // climbs faster.
+    if (sfaTweakFastClimb()) {
+        ph *= SFA_FAST_CLIMB;
+    }
+#endif
     state->baddie.moveSpeed = ph;
     {
         s16 cur;
@@ -7562,6 +7654,12 @@ int playerStateOnLadder(GameObject* obj, PlayerState* state) {
         }
         break;
     }
+#ifdef __SWITCH__
+    // SFA-NX Fast Climbing (Mods tab): ladders too.
+    if (sfaTweakFastClimb()) {
+        ph *= SFA_FAST_CLIMB;
+    }
+#endif
     state->baddie.moveSpeed = ph;
     if (gPlayerPrevMoveId != gPlayerCurrentMoveId) {
         ObjAnim_SetCurrentMove(obj, lbl_80332F2C[gPlayerCurrentMoveId], spd, 1);
@@ -8793,6 +8891,40 @@ void playerStagedRestoreDefaultControl(GameObject* obj, BaddieState* state) {
     gPlayerModelChainStyle = 1;
 }
 
+#ifdef __SWITCH__
+// SFA-NX Quick Turn (tap L): Fox turns to face the other way at once and the camera swings round behind him
+// (camera DLL 66, 8 frames). Only standing or running on foot: not guarding, attacking, rolling, in the game's
+// own skid turn, in the air, in water, strafing (GameCube L), carrying, or in a cut scene. For the 8 frames of the
+// swing the heading is held, since the stick is read against the camera, which still faces the old way.
+static void sfaPlayerQuickTurn(GameObject* obj, PlayerState* inner)
+{
+    u32 fl = ByteFlags_GetRaw(&inner->flags3F0);
+    s16 v;
+
+    if (sSfaTurnLockFrames > 0) {
+        sSfaTurnLockFrames--;
+        inner->flags360 |= PLAYER_FLAG_HEADING_LOCK;
+        inner->targetYaw = inner->yaw;
+        inner->lastInputHeading = inner->yaw;
+        return;
+    }
+    // flags3F0 bits 1..7: guard, airborne, falling, staff attack, water, roll, skid turn
+    if ((fl & 0xFE) != 0 || inner->flags3F1.b20 || inner->heldObj != NULL || getCurSeqNo() != 0) {
+        return;
+    }
+    if (!sfaQuickTurnTake()) {
+        return;
+    }
+    v = (s16)(inner->yaw + 0x8000);
+    inner->yaw = v;
+    inner->targetYaw = v;
+    inner->lastInputHeading = v;
+    obj->anim.rotX = v;
+    sSfaTurnLockFrames = 8;
+    sfaCameraSnapBehind(8);
+}
+#endif
+
 int playerStateMoving(GameObject* obj, PlayerState* state, f32 fv) {
     PlayerState* inner;
     int dir;
@@ -8850,6 +8982,17 @@ int playerStateMoving(GameObject* obj, PlayerState* state, f32 fv) {
             inner->maxSpeed = 2.3993998f;
         }
     }
+#ifdef __SWITCH__
+    {
+        // SFA-NX Fast Run (hold L, switch_menu.cpp): a higher top speed for the plain run and for swimming (both
+        // set maxSpeed fresh every frame above); not while strafing (GameCube L) or in the air.
+        u32 fl = ByteFlags_GetRaw(&inner->flags3F0);
+        if ((fl >> 5 & 1) != 0 || ((inner->flags3F1.b20) == 0 && (fl >> 3 & 1) == 0 && (fl >> 2 & 1) == 0)) {
+            inner->maxSpeed *= sfaRunBoost();
+        }
+    }
+    sfaPlayerQuickTurn(obj, inner);  // SFA-NX Quick Turn (tap L)
+#endif
     if (state->baddie.moveJustStartedA != 0) {
         if ((inner->flags3F1.b20) == 0 && (inner->flags3F0.b04) == 0) {
             inner->yaw = inner->yaw + inner->yawRate * 0xb6;
@@ -9297,6 +9440,9 @@ int playerStateIdle(GameObject* obj, PlayerState* state, f32 fv) {
             return r;
         }
     }
+#ifdef __SWITCH__
+    sfaPlayerQuickTurn(obj, inner);  // SFA-NX Quick Turn (tap L), standing still
+#endif
     if (state->baddie.previousInputMagnitude >= 0.22f && state->baddie.inputMagnitude >= 0.22f &&
         state->baddie.animSpeedC >= inner->moveParamValues[1]) {
         state->baddie.nextStateExitFn = playerStagedRestoreDefaultControl;

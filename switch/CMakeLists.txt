@@ -8,7 +8,7 @@ cmake_minimum_required(VERSION 3.25)
 # 1.0.0: first SFA-NX release (re-cut with the shader pack outside the NRO and rumble); the updater compares
 # release tags against this.
 # 1.0.1: linkc pressure pad / gates, widescreen minimap clipping and wall-climb sinking fixes.
-project(sfa-nx LANGUAGES C CXX ASM VERSION 1.0.4)
+project(sfa-nx LANGUAGES C CXX ASM VERSION 1.0.5)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
@@ -56,7 +56,14 @@ target_compile_options(game PRIVATE ${FH_C_DIALECT_FLAGS} ${FH_NO_WARN_FLAGS} ${
   # The decomp reads ~100 locals before setting them (gcc -Wmaybe-uninitialized). With GCC the stack
   # garbage moved with every codegen change (the float-cast trace build drew spiky geometry everywhere).
   # Zero makes them deterministic.
-  -ftrivial-auto-var-init=zero)
+  -ftrivial-auto-var-init=zero
+  # 4 NOPs at every function entry, as on desktop arm64: Foxhollow code mods hook game functions there
+  # (switch/src/mod_host_switch.cpp).
+  -fpatchable-function-entry=4
+  # One code section per file instead of per function: --gc-sections otherwise drops functions that are
+  # inlined everywhere (Sfx_FindTrigger, Sfx_FindObjectChannel), and code mods look those up by name.
+  # Data sections stay per object (build 1347: changing data layout broke models).
+  -fno-function-sections)
 # The game code is built with Clang like upstream Foxhollow (switch/cmake/clang-game.sh).
 option(SFA_NX_GAME_CLANG "Compile the decompiled game code with Clang" ON)
 if(SFA_NX_GAME_CLANG)
@@ -98,7 +105,9 @@ target_compile_definitions(port_shims PRIVATE FOXHOLLOW_VERSION="${PROJECT_VERSI
 target_include_directories(port_shims PRIVATE "${FH_ROOT}/port/src" "${FH_ROOT}/port/include"
   "${FH_ROOT}/game/include" "${FH_ROOT}/game")
 target_compile_options(port_shims PRIVATE
-  $<$<COMPILE_LANGUAGE:C>:${FH_C_DIALECT_FLAGS}> $<$<COMPILE_LANGUAGE:CXX>:-fsigned-char>)
+  $<$<COMPILE_LANGUAGE:C>:${FH_C_DIALECT_FLAGS}> $<$<COMPILE_LANGUAGE:CXX>:-fsigned-char>
+  # Keep every port function for code mods' symbol lookups (e.g. AIGetStreamSampleCount), as for the game.
+  -fno-function-sections)
 target_link_libraries(port_shims PRIVATE aurora::core nlohmann_json::nlohmann_json musyx)
 
 # ---- the executable: Switch bootstrap + Foxhollow's main + the shared Switch layer
@@ -153,7 +162,82 @@ target_link_options(sfa-nx PRIVATE "LINKER:--gc-sections" "LINKER:--allow-multip
 # Dawn's archives and deko3d after everything else, in a group (they reference each other).
 set(CMAKE_CXX_STANDARD_LIBRARIES "-Wl,--start-group ${MELEE_GFX_LINK_LIBS} -lstdc++ -lnx -lm -Wl,--end-group" CACHE STRING "" FORCE)
 
+# ---- Foxhollow code mods built into the NRO (proof of concept; switch/src/mod_host_switch.cpp)
+# SFA_NX_STATIC_MODS: ;-separated mod source folders (each with mod.json and its .cpp files at the top),
+# each optionally followed by =<alias>, a short SD folder name players can use instead of the mod id
+# (e.g. "/e/src/krystal-src=krystal" -> mods/krystal; matched without regard to case). No
+# mod source is in this repository: point this at a checkout. Each mod's fh_mod_* exports are renamed
+# smod<N>_fh_mod_* and every other symbol it defines is made local (objcopy), so mods cannot clash with the
+# game, each other, or libraries (the link uses --allow-multiple-definition, which would hide a clash).
+set(SFA_NX_STATIC_MODS "" CACHE STRING "Foxhollow code mod source folders to build into the NRO")
+set(_smod_exports initialize update shutdown config_changed draw net_connected net_disconnected net_message
+  net_player_joined net_player_left net_host_changed)
+set(_smod_decls "")
+set(_smod_rows "")
+set(_smod_index 0)
+foreach(_smod_entry IN LISTS SFA_NX_STATIC_MODS)
+  # "folder=alias" or just "folder".
+  set(_smod_alias "")
+  set(_smod_dir "${_smod_entry}")
+  if(_smod_entry MATCHES "^(.+)=([^=/]+)$")
+    set(_smod_dir "${CMAKE_MATCH_1}")
+    set(_smod_alias "${CMAKE_MATCH_2}")
+  endif()
+  file(READ "${_smod_dir}/mod.json" _smod_json)
+  string(JSON _smod_id GET "${_smod_json}" id)
+  file(GLOB _smod_sources "${_smod_dir}/*.cpp" "${_smod_dir}/*.c")
+  set(_p "smod${_smod_index}_")
+  add_library(${_p}objects OBJECT ${_smod_sources})
+  target_include_directories(${_p}objects PRIVATE "${_smod_dir}/include" "${_smod_dir}"
+    "${CMAKE_CURRENT_LIST_DIR}/modcompat")
+  set(_smod_keep "")
+  foreach(_e IN LISTS _smod_exports)
+    target_compile_definitions(${_p}objects PRIVATE "fh_mod_${_e}=${_p}fh_mod_${_e}")
+    list(APPEND _smod_keep "--keep-global-symbol=${_p}fh_mod_${_e}")
+  endforeach()
+  target_compile_options(${_p}objects PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++20> -w)
+  # One relocatable object per mod (ld -r), then everything but the exports made local.
+  set(_smod_object "${CMAKE_BINARY_DIR}/staticmods/${_p}mod.o")
+  add_custom_command(OUTPUT "${_smod_object}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/staticmods"
+    COMMAND "${CMAKE_CXX_COMPILER}" -r -nostdlib -o "${_smod_object}.r" "$<TARGET_OBJECTS:${_p}objects>"
+    COMMAND "${CMAKE_OBJCOPY}" ${_smod_keep} "${_smod_object}.r" "${_smod_object}"
+    DEPENDS ${_p}objects "$<TARGET_OBJECTS:${_p}objects>" COMMAND_EXPAND_LISTS VERBATIM)
+  target_sources(sfa-nx PRIVATE "${_smod_object}")
+  set_source_files_properties("${_smod_object}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+  # Table row: weak references, so exports a mod does not define are null.
+  foreach(_e IN LISTS _smod_exports)
+    string(APPEND _smod_decls "extern \"C\" __attribute__((weak)) void ${_p}fh_mod_${_e}();
+")
+  endforeach()
+  string(APPEND _smod_rows "    {\"${_smod_id}\", \"${_smod_alias}\", (FhModInitializeFn)${_p}fh_mod_initialize, (FhModUpdateFn)${_p}fh_mod_update, (FhModShutdownFn)${_p}fh_mod_shutdown, (FhModConfigChangedFn)${_p}fh_mod_config_changed},
+")
+  message(STATUS "SFA-NX: code mod ${_smod_id} (folder alias \"${_smod_alias}\") built in from ${_smod_dir}")
+  math(EXPR _smod_index "${_smod_index} + 1")
+endforeach()
+# The table mod_host_switch.cpp reads (always generated; an unused first row keeps the array non-empty).
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/static_mods.cpp" CONTENT [=[
+// Generated by switch/CMakeLists.txt (SFA_NX_STATIC_MODS): code mods built into this NRO.
+#include "foxhollow_mod_api.h"
+#include <stddef.h>
+struct SfaStaticMod { const char* id; const char* alias; FhModInitializeFn initialize; FhModUpdateFn update; FhModShutdownFn shutdown; FhModConfigChangedFn configChanged; };
+@_smod_decls@
+extern "C" const SfaStaticMod gSfaStaticModsAll[] = {
+    {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr},
+@_smod_rows@};
+extern "C" const SfaStaticMod* const gSfaStaticModsPtr = gSfaStaticModsAll + 1;
+extern "C" const size_t gSfaStaticModCount = sizeof(gSfaStaticModsAll) / sizeof(gSfaStaticModsAll[0]) - 1;
+]=] @ONLY)
+target_sources(sfa-nx PRIVATE "${CMAKE_BINARY_DIR}/generated/static_mods.cpp")
+
 set_target_properties(sfa-nx PROPERTIES OUTPUT_NAME SFA-NX)
+# Code mods' symbol table goes into the ELF (gSfaSymbolBlob, switch/src/mod_host_switch.cpp) right after
+# linking, before elf2nro turns it into the NRO: one file, always from the same build.
+find_program(SFA_NX_PYTHON NAMES python3 python REQUIRED)
+add_custom_command(TARGET sfa-nx POST_BUILD
+  COMMAND "${SFA_NX_PYTHON}" -I "${CMAKE_CURRENT_LIST_DIR}/builder/embed-symbols.py"
+          "${CMAKE_NM}" "$<TARGET_FILE:sfa-nx>"
+  VERBATIM)
 # Name and author shown in the homebrew menu's NRO details (the file and folder stay SFA-NX).
 nx_generate_nacp(SFA-NX.nacp NAME "Starfox Adventures" AUTHOR "digdat0" VERSION "${PROJECT_VERSION}")
 # No RomFS: the shader and pipeline seeds (switch/seed) ship as the separate shader database

@@ -31,6 +31,12 @@ enum {
   // Like left, but never treated as a full-width layer: the minimap, whose zoomed-in map texture is wider
   // than 600 px and is clipped to its box by a scissor (fhHudScissor), so it must shrink with the box.
   FH_HUD_LEFT_CLIPPED,
+  // Mask for the anchors above; the flags below can be or-ed onto one.
+  FH_HUD_ANCHOR_MASK = 0x0F,
+  // Vertical edge of a left / right panel, for the HUD Edge Distance setting (fhHudEdgeSetLevel): a top
+  // panel moves up and a bottom panel down by the same amount the panel moves toward its side.
+  FH_HUD_TOP = 0x10,
+  FH_HUD_BOTTOM = 0x20,
 };
 
 // Menu toggle (switch_menu.ini hud_aspect); on by default. Takes effect only in the game's 16:9 mode.
@@ -38,6 +44,11 @@ void fhHudAspectSetEnabled(int on);
 int fhHudAspectEnabled(void);
 // Enabled and the game is in 16:9 mode
 int fhHudAspectActive(void);
+// HUD Edge Distance (switch_menu.ini hud_edge): 0 Default keeps the game's 4:3 margins, 1 Reduced and
+// 2 Minimal move left / right panels toward their side and top / bottom ones (FH_HUD_TOP / _BOTTOM) toward
+// that edge. Only while the correction is active (16:9).
+void fhHudEdgeSetLevel(int level);
+int fhHudEdgeLevel(void);
 
 // Anchor scopes (nest; the innermost wins). Outside every scope quads keep the original mapping.
 void fhHudPush(int anchor);
@@ -49,7 +60,10 @@ void fhHudSetProjection(f32 x0, f32 x1);
 // Where 640-space x lands, in the same units, under the current anchor (unchanged when inactive). Used to
 // move 3D HUD overlays (their viewport centre) and scissor boxes with the sprites around them.
 f32 fhHudMapX(f32 x);
-// GXSetScissor with its x range moved by fhHudMapX
+// Where 480-space y lands under the current scope: moved by the HUD Edge Distance for top / bottom panels,
+// otherwise unchanged. Used like fhHudMapX for viewports and scissor boxes.
+f32 fhHudMapY(f32 y);
+// GXSetScissor with its x range moved by fhHudMapX and its y by fhHudMapY
 void fhHudScissor(u32 x, u32 y, u32 w, u32 h);
 
 // A scene-camera model drawn inside a centre-anchored HUD box (world map comms portrait): Begin sets the

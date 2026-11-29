@@ -177,8 +177,10 @@ void gameTextRenderById(int a, int b, int c)
         if (gGameTextMeasureOnly == 0)
         {
             // SFA-NX: the box's clip moves with its text under the widescreen HUD correction (fhHudMapX)
-            gxSetScissorRect(0, 0, (int)fhHudMapX((f32)slot->x), slot->y,
-                             (int)(fhHudMapX((f32)(slot->x + slot->width)) + 0.5f), slot->y + slot->height);
+            // (and fhHudMapY: the HUD Edge Distance moves top / bottom panels' text up / down)
+            gxSetScissorRect(0, 0, (int)fhHudMapX((f32)slot->x), (int)fhHudMapY((f32)slot->y),
+                             (int)(fhHudMapX((f32)(slot->x + slot->width)) + 0.5f),
+                             (int)fhHudMapY((f32)(slot->y + slot->height)));
         }
     }
 
