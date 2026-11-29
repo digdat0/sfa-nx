@@ -64,7 +64,7 @@ sdmc:/switch/SFA-NX/
 ├── logs/                     log files
 └── mods/
     ├── hd/                   HD texture pack (optional, see below)
-    └── krystal/              Play As Krystal (optional, your own build only, see below)
+    └── krystal/              Play As Krystal (optional, see below)
 ```
 
 ## Options menu
@@ -115,7 +115,7 @@ works like the D-Pad.
 | Option | What it does |
 |---|---|
 | **HD Textures** | Turns the HD texture pack on or off (see [HD textures](#hd-textures)). Applies at the next start. |
-| Code mods | In builds that include them, each installed mod and its options, such as [Play As Krystal](#play-as-krystal). |
+| Code mods | Each installed mod built into the NRO and its options, such as [Play As Krystal](#play-as-krystal). |
 
 **System**
 
@@ -167,39 +167,35 @@ SFA-NX supports the community HD texture pack.
 ## Play As Krystal
 
 [Play As Krystal](https://github.com/ThatBranModding/Foxhollow-Play-As-Krystal) by ThatBranModding (MIT)
-lets you play the whole game as Krystal instead of Fox. It works on the Switch, but release builds do not
-include it or any other code mod: Foxhollow code mods run on the Switch only when they are compiled into your
-own SFA-NX build. SFA-NX does not ship the mod's code or its files. A release build ignores the mod's folder
-on the SD card (its voice clips and other files stay off too), so copying it alone changes nothing.
+lets you play the whole game as Krystal instead of Fox. The Switch has no way to load a mod's code from the SD
+card, so the release `SFA-NX.nro` has the mod's code (version 1.0.0) built in, with its author's permission.
+Its files (Krystal's model, textures and voice clips) are not part of SFA-NX: get them from the mod's own
+release.
 
-To build it in (see [Building](#building) for the tools):
-
-1. Get the mod's source:
-   ```sh
-   git clone https://github.com/ThatBranModding/Foxhollow-Play-As-Krystal /e/src/krystal
-   ```
-2. Build SFA-NX with the mod in it. Give the folder as a Git Bash path (`/e/...`, not `E:\...`); `=krystal`
-   is the short folder name the mod also answers to on the SD card:
-   ```sh
-   SFA_NX_STATIC_MODS="/e/src/krystal=krystal" ./switch/build.sh
-   ```
-   The setting is remembered for later builds; build once with `SFA_NX_STATIC_MODS=""` to leave the mod out
-   again. The new `SFA-NX.nro` is in `build-switch/sdcard/switch/SFA-NX/`: copy it to the Switch over the
-   release one.
-
-Then on the Switch:
-
-1. Copy the mod's folder (the one you cloned, or the mod's own release download; it holds `mod.json`,
-   `assets/` and `overlay/`) into `sdmc:/switch/SFA-NX/mods/`. The
-   folder's name does not matter (SFA-NX finds the mod by the id in its `mod.json`); `mods/krystal/` is the
-   usual one. Without the folder the mod stays off and its rows are not shown on the **Mods** page.
-2. Open **−**, then the **Mods** page.
-   - **Play As Krystal** turns the mod on or off. This applies at the **next start**: choose the **Restart**
-     row that appears. Switching between Krystal and Fox during play is not supported.
+1. Download `play-as-krystal-all-platforms.zip` from the mod's
+   [releases](https://github.com/ThatBranModding/Foxhollow-Play-As-Krystal/releases).
+2. Copy the folder inside it (with `mod.json`, `assets/` and `overlay/`) to the SD card and name it `krystal`:
+   `sdmc:/switch/SFA-NX/mods/krystal/`. The folder name matters: SFA-NX finds the mod by it. Without the folder
+   the mod stays off and its rows are not shown on the **Mods** page.
+3. Start SFA-NX, open **−**, then the **Mods** page.
+   - **Play As Krystal** turns the mod on or off (it starts on once the folder is there). A change applies at
+     the **next start**: choose the **Restart** row that appears. Switching between Krystal and Fox during play
+     is not supported.
    - **Show Fox Backpack** (only while Krystal is on) applies at once.
 
 Your choices are saved in `config.json` in the mod's folder; the mod's `mod.json` is never changed, so you can update
-the mod by copying a new version over the folder.
+the mod's files by copying a new version over the folder. Other Foxhollow code mods work only when they are built
+into the NRO; their folders are ignored otherwise.
+
+Building your own NRO with a mod built in (see [Building](#building) for the tools): clone the mod's source and
+pass its folder as a Git Bash path (`/e/...`, not `E:\...`), followed by `=<folder name>` for the SD card:
+
+```sh
+git clone https://github.com/ThatBranModding/Foxhollow-Play-As-Krystal /e/src/krystal
+SFA_NX_STATIC_MODS="/e/src/krystal=krystal" ./switch/build.sh
+```
+
+The setting is remembered for later builds; build once with `SFA_NX_STATIC_MODS=""` to leave mods out.
 
 ## Building
 
