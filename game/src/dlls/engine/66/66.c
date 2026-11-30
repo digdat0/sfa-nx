@@ -998,6 +998,8 @@ void CameraModeNormal_free(CameraObject* camera) {
 //   Free Camera (right stick press, or always with Free Camera: Always): the right stick orbits the camera round
 //   Fox (x) and raises / lowers it (y). switch_menu.cpp applies Invert Free Camera X / Y to the stick values.
 //   Quick Turn (tap L, player.c) and leaving the free camera: the camera swings round behind Fox over a few frames.
+//   Free Camera: Always, right stick press: the same swing, and the height is handed back to the game for a moment
+//   so the camera returns to its stock view; the free camera stays on.
 // The camera keeps the distance the follow code gave it; only its direction round the target and, for the free
 // camera, its height change. Everything after (collision traces, pitch, yaw from the position) runs as before.
 int sfaFreeCamStick(float* x, float* y); // switch_menu.cpp: 1 while the free camera is on
@@ -1006,11 +1008,22 @@ float atan2f(float y, float x);          // newlib libm
 static f32 sSfaSnapLeft;                 // frames left of a swing behind the target, 0 none
 static f32 sSfaFreeCamHeight;            // free camera: height above the target's feet
 static u8 sSfaFreeCamWasOn;
+static f32 sSfaHeightResetLeft;          // frames left of a free camera reset, while the game sets the height
 
 // Starts a swing behind the camera's target lasting `frames` frames (a new call restarts it).
 void sfaCameraSnapBehind(int frames)
 {
     sSfaSnapLeft = (f32)frames;
+}
+
+// Free Camera: Always reset (right stick press): swings behind the target over `frames` frames and leaves the
+// height to the game's follow code for `heightFrames` frames, which eases it back to its usual band. Moving the
+// stick ends it early; afterwards the free camera carries on from wherever the game put it.
+void sfaCameraResetFree(int frames, int heightFrames)
+{
+    sSfaSnapLeft = (f32)frames;
+    sSfaHeightResetLeft = (f32)heightFrames;
+    sSfaFreeCamWasOn = 0;
 }
 
 // Turns the camera round the target, in local (parent) space, after CameraModeNormal_follow.
@@ -1065,7 +1078,17 @@ static void sfaCameraFreeHeight(CameraObject* camera, GameObject* target)
 
     if (!on) {
         sSfaFreeCamWasOn = 0;
+        sSfaHeightResetLeft = 0.0f;
         return;
+    }
+    if (sSfaHeightResetLeft > 0.0f) {
+        if (sy == 0.0f) {
+            // a reset is running: the game's height stands, and is taken up again when it ends
+            sSfaHeightResetLeft -= timeDelta;
+            sSfaFreeCamWasOn = 0;
+            return;
+        }
+        sSfaHeightResetLeft = 0.0f;  // the stick takes over at once
     }
     if (!sSfaFreeCamWasOn) {
         sSfaFreeCamHeight = camera->anim.worldPosY - target->anim.worldPosY;

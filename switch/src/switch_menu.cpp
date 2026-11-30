@@ -1491,6 +1491,7 @@ extern "C" void sfaSpellPadPick(int index);                                     
 extern "C" int sfaTrickyPadState(int* usable);  // 0.c: Tricky's learned commands by direction, 0 when not usable
 extern "C" void sfaTrickyPadCommand(int dir);   // 0.c: give that direction's command to Tricky
 extern "C" void sfaCameraSnapBehind(int frames);                                    // camera DLL 66
+extern "C" void sfaCameraResetFree(int frames, int heightFrames);                   // camera DLL 66: stock view, free camera stays on
 extern "C" int sfaCMenuBusy(void);  // 0.c: the C-menu (item menu) is open, opening or closing
 extern "C" int sfaPlayFree(void);   // 0.c: free play (not paused, no cut scene, no view finder)
 extern "C" void fhHudPush(int anchor);  // port/src/fh_hud_aspect.c (anchors below match fh_hud_aspect.h)
@@ -1637,8 +1638,8 @@ void update_play_buttons(SDL_Gamepad* pad, const bool down[], SDL_GamepadButton 
     ++sFrameNo;
     const bool camUsable = sFrameNo - sNormalCamFrame <= 2;
     const bool camFree = sFreeCamera > 0 && !bound_to_game(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
-    // Free Camera: Always: on whenever the normal camera runs, nothing turns it off (the R Stick press does
-    // nothing then); the L Stick press steps the L Stick Cycle (below), as it opens D-Pad Spells otherwise.
+    // Free Camera: Always: on whenever the normal camera runs, nothing turns it off (the R Stick press resets
+    // the view instead); the L Stick press steps the L Stick Cycle (below), as it opens D-Pad Spells otherwise.
     const bool camAlways = camFree && sFreeCamera == 2;
     // A right stick press that comes with a push of the stick, or while the C-menu is up, belongs to the C-menu:
     // it does not start the free camera (pushed this frame or in the last 15 frames, about a quarter second).
@@ -1649,6 +1650,11 @@ void update_play_buttons(SDL_Gamepad* pad, const bool down[], SDL_GamepadButton 
     const bool cMenuInUse = sfaCMenuBusy() != 0 || sFrameNo - sRStickFrame <= 15;
     if (camAlways) {
         sFreeCamOn = camUsable;
+        // The right stick press puts the camera back to the stock view behind Fox (a third of a second's swing,
+        // the height eased back by the game over a second); the free camera stays on (66.c sfaCameraResetFree).
+        if (sFreeCamOn && pressed[SDL_GAMEPAD_BUTTON_RIGHT_STICK]) {
+            sfaCameraResetFree(20, 60);
+        }
     } else if (sFreeCamOn && (!camFree || !camUsable)) {
         sFreeCamOn = false;
     } else if (pressed[SDL_GAMEPAD_BUTTON_RIGHT_STICK] && camFree) {
