@@ -37,6 +37,9 @@ enum {
   // panel moves up and a bottom panel down by the same amount the panel moves toward its side.
   FH_HUD_TOP = 0x10,
   FH_HUD_BOTTOM = 0x20,
+  // HUD Edge Distance moves this panel only up / down, never sideways: for a panel the game already draws at
+  // the screen's side (the Arwing ring counter, whose icons would be cut off by the screen edge).
+  FH_HUD_NO_SIDE = 0x40,
 };
 
 // Menu toggle (switch_menu.ini hud_aspect); on by default. Takes effect only in the game's 16:9 mode.

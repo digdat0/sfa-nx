@@ -2490,6 +2490,18 @@ int sfaCMenuBusy(void)
     return (s8)cMenuOpen != 0 || gCMenuOpenAnim != 0;
 }
 
+// True while Fox is in free play: a player, not paused, no cut scene, not under scripted control and not in the
+// view finder (the C-menu may be open). The L Stick Cycle's Items mode turns the D-Pad into the C-Stick only then,
+// so the D-Pad keeps working in the game's own menus (switch_menu.cpp update_play_buttons).
+int sfaPlayFree(void)
+{
+    GameObject* player = Obj_GetPlayerObject();
+
+    return player != NULL && pauseMenuState == 0 && getCurSeqNo() == 0 &&
+           (player->objectFlags & GAMEUI_OBJFLAG_PARENT_SLACK) == 0 &&
+           (*gCameraInterface)->getMode() != CAMERA_MODE_VIEWFINDER_RESOURCE_ID;
+}
+
 // Lists the owned staff spells (ids = their gCMenuStaffAbilities rows, names = the game's text) and which one
 // is on Y.
 // Returns 0, an empty list, while the spells cannot be picked: no player, paused, a cut scene, the C-menu open,
@@ -4015,7 +4027,9 @@ void hudDrawCMenu(int p1, int p2, int p3)
         if (best > 0.0f)
         {
             objRender(p1, p2, p3, zero, gCMenuRingObjs[sel], 1);
-            GXSetScissor(zero, 0x79, 0x280, 0x95);
+            // SFA-NX: the item column's band moves up / down with the ring (HUD Edge Distance, fhHudMapY), or the
+            // icons are cut off at its top and show below the ring
+            GXSetScissor(zero, (u32)fhHudMapY(0x79), 0x280, 0x95);
             objRender(p1, p2, p3, zero, gCMenuRingFrontObjs[sel], 1);
             GXSetScissor(0, 0, 0x280, 0x1e0);
         }
@@ -4563,6 +4577,9 @@ void drawArwingHud(int unused1, int unused2, int unused3)
         fullPips = health >> 2;
         partialFrame = (health & 3) + 0x12;
         maxPips = maxHealth >> 2;
+        // SFA-NX: shields and bombs are the top-left panel, like the on-foot status bars (Widescreen HUD and
+        // HUD Edge Distance, fh_hud_aspect.c)
+        fhHudPush(FH_HUD_LEFT | FH_HUD_TOP);
         for (; (int)(pip = i & 0xff) < maxPips; i++)
         {
             if ((int)pip < fullPips)
@@ -4587,6 +4604,10 @@ void drawArwingHud(int unused1, int unused2, int unused3)
                 drawTexture(hudTextures[57], (f32)(bombSlot * 0x1c + 0x23), 72.0f, (int)arwingHudAlpha & 0xff, 0x100);
             }
         }
+        fhHudPop();
+        // SFA-NX: the ring counter and the score are the top-right panel, like the on-foot buttons. The game
+        // already draws it against the right edge, so HUD Edge Distance only moves it up (FH_HUD_NO_SIDE).
+        fhHudPush(FH_HUD_RIGHT | FH_HUD_TOP | FH_HUD_NO_SIDE);
         if (arwing->anim.mapEventSlot != 0x26)
         {
             drawTexture(hudTextures[61], 6e+02f, 31.0f, (int)arwingHudAlpha & 0xff, 0x100);
@@ -4604,6 +4625,7 @@ void drawArwingHud(int unused1, int unused2, int unused3)
         }
         gameTextSetColor(0xff, 0xff, 0xff, (int)arwingHudAlpha & 0xff);
         gameTextShowStr(score.text, 0x93, 0x23a, 0x41);
+        fhHudPop();  // SFA-NX: ends the top-right panel (the comms box places itself)
         headDisplayDraw();
     }
 }

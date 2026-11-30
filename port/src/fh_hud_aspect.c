@@ -82,8 +82,8 @@ static int current_anchor(void) { return current_scope() & FH_HUD_ANCHOR_MASK; }
 // move left, right panels right; top panels up, bottom panels down. Centred and "own" quads never move.
 static f32 edge_dx(void) {
   const int anchor = current_anchor();
-  if (sEdgeLevel == 0 || !fhHudAspectActive()) {
-    return 0.0f;
+  if (sEdgeLevel == 0 || !fhHudAspectActive() || (current_scope() & FH_HUD_NO_SIDE) != 0) {
+    return 0.0f; // FH_HUD_NO_SIDE: the panel already touches its side, it only moves up / down
   }
   if (anchor == FH_HUD_LEFT || anchor == FH_HUD_LEFT_CLIPPED) {
     // bottom-left = the minimap (gameloop_main.c, 49.c)

@@ -2,8 +2,9 @@
 // (see "menu look" below). It opens on a list of pages; A enters one, B goes back to the list (and closes the
 // menu from the list), L / R step to the previous / next page while one is open:
 //   Gameplay: Autosave, Fast Climbing, Jump Off Wall, Rumble, Language.
-//   Controls: Button Mapping, Invert Look, Free Aim, Aim Slowdown, Aim Sensitivity, Crosshair Colour,
-//             Freeze Blast Crosshair.
+//   Controls: Button Mapping, Invert Look, Free Camera (Off / Press R Stick / Always), Invert Free Camera X / Y,
+//             L Stick Cycle (Map, Spells, Tricky, Items; only with Free Camera: Always), D-Pad Spells, Free Aim,
+//             Aim Slowdown, Aim Sensitivity, Crosshair Colour, Freeze Blast Crosshair.
 //   Display:  Show FPS, Docked Resolution, Widescreen HUD, HUD Edge Distance, Rumble Blur.
 //   Mods:     HD Textures, then each code mod built into the NRO whose folder is in mods/: on/off (at next
 //             start) and, while on, its toggle options, which apply at once (mod_host_switch.cpp sfaMods*).
@@ -231,8 +232,28 @@ constexpr Translation kTranslations[] = {
                            "Carrera rápida (mantén L)"}},
     {"Quick Turn (Tap L)", {"Demi-tour (appuyer sur L)", "Schnelle Wende (L tippen)", "Inversione (premi L)",
                             "Media vuelta (pulsa L)"}},
-    {"Free Camera (Press R Stick)", {"Caméra libre (stick R)", "Freie Kamera (R-Stick drücken)",
-                                     "Telecamera libera (premi levetta R)", "Cámara libre (pulsa stick R)"}},
+    {"Free Camera", {"Caméra libre", "Freie Kamera", "Telecamera libera", "Cámara libre"}},
+    // Free Camera values, its inversion rows and the L Stick Cycle (Free Camera: Always)
+    {"Press R Stick", {"Stick R", "R-Stick drücken", "Premi levetta R", "Pulsa stick R"}},
+    {"Always", {"Toujours", "Immer", "Sempre", "Siempre"}},
+    {"Invert Free Camera X", {"Inverser caméra libre X", "Freie Kamera X umkehren", "Inverti telecamera libera X",
+                              "Invertir cámara libre X"}},
+    {"Invert Free Camera Y", {"Inverser caméra libre Y", "Freie Kamera Y umkehren", "Inverti telecamera libera Y",
+                              "Invertir cámara libre Y"}},
+    {"L Stick Cycle: Map", {"Cycle stick L : carte", "L-Stick-Wechsel: Karte", "Ciclo levetta L: mappa",
+                            "Ciclo stick L: mapa"}},
+    {"L Stick Cycle: Spells", {"Cycle stick L : sorts", "L-Stick-Wechsel: Zauber", "Ciclo levetta L: magie",
+                               "Ciclo stick L: hechizos"}},
+    {"L Stick Cycle: Tricky", {"Cycle stick L : Tricky", "L-Stick-Wechsel: Tricky", "Ciclo levetta L: Tricky",
+                               "Ciclo stick L: Tricky"}},
+    {"L Stick Cycle: Items", {"Cycle stick L : objets", "L-Stick-Wechsel: Gegenstände", "Ciclo levetta L: oggetti",
+                              "Ciclo stick L: objetos"}},
+    {"Required", {"Obligatoire", "Immer dabei", "Obbligatorio", "Obligatorio"}},
+    // L Stick Cycle: the name shown for a moment when the L Stick press changes what the D-Pad does
+    {"D-Pad", {"Croix", "Steuerkreuz", "Croce", "Cruceta"}},
+    {"Map", {"Carte", "Karte", "Mappa", "Mapa"}},
+    {"Spells", {"Sorts", "Zauber", "Magie", "Hechizos"}},
+    {"Items", {"Objets", "Gegenstände", "Oggetti", "Objetos"}},
     {"D-Pad Spells (Press L Stick)", {"Sorts sur la croix (stick L)", "Zauber aufs Steuerkreuz (L-Stick drücken)",
                                       "Magie sulla croce (premi levetta L)", "Hechizos en la cruceta (pulsa stick L)"}},
     // Page names (the menu's first list and the strip above an open page).
@@ -339,6 +360,12 @@ enum Item {
     kItemQuickTurn,       // tap L: Fox turns round, the camera swings behind him (player.c, camera DLL 66)
     kItemFreeCamera,      // right stick press: the right stick orbits the camera (camera DLL 66)
     kItemSpellPad,        // left stick press: staff spells on the D-Pad, shown where the minimap is (0.c)
+    kItemFreeCamInvertX,  // free camera: stick left / right turns the other way
+    kItemFreeCamInvertY,  // free camera: stick up / down moves the camera the other way
+    kItemCycleMap,        // L Stick Cycle (Free Camera: Always): the D-Pad is the game's (the minimap's)
+    kItemCycleSpells,     // L Stick Cycle: the D-Pad puts staff spells on Y (page 1, then page 2)
+    kItemCycleTricky,     // L Stick Cycle: the D-Pad gives Tricky commands
+    kItemCycleItems,      // L Stick Cycle: the D-Pad steers the C-menu like the C-Stick (always in the cycle)
     kItemHudEdge,         // widescreen HUD: how far the corner elements sit from the edges (fh_hud_aspect.c)
     kItemMinimapOpacity,  // the minimap's opacity, 0..100 % (dlls/engine/49 through sfaMinimapOpacity)
     kItemRestart,  // only listed while a changed setting waits for a restart (see tab_items)
@@ -351,6 +378,8 @@ enum Item {
 constexpr int kGameplayItems[] = {kItemAutoSave, kItemFastClimb, kItemWallJump, kItemFastRun,
                                   kItemQuickTurn, kItemRumble,    kItemLanguage, kItemClose};
 constexpr int kControlsItems[] = {kItemMapping,        kItemInvertLook,     kItemFreeCamera,
+                                  kItemFreeCamInvertX, kItemFreeCamInvertY, kItemCycleMap,        kItemCycleSpells,
+                                  kItemCycleTricky,    kItemCycleItems,
                                   kItemSpellPad,       kItemFreeAim,        kItemAimSlowdown,     kItemAimSensitivity,
                                   kItemCrosshairColor, kItemFreezeCrosshair, kItemClose};
 constexpr int kDisplayItems[] = {kItemFps,       kItemDockedRes,   kItemHudAspect, kItemHudEdge,
@@ -425,7 +454,17 @@ constexpr int kFastRunPercent[kFastRunCount] = {0, 125, 150, 175, 200};
 bool sQuickTurn = true;   // tap L: turn round
 // Minimap Opacity: 0..100 % in steps of 10; 100 is the stock minimap. Scales the box, map, compass, text and icon.
 int sMinimapOpacity = 100;
-bool sFreeCamera = true;  // right stick press: free camera
+// Free Camera: 0 Off, 1 Press R Stick (the press turns it on / off, B off too), 2 Always (on whenever the normal
+// camera runs; the L Stick press then steps through the L Stick Cycle and the D-Pad steers the C-menu in Items).
+int sFreeCamera = 1;
+constexpr const char* kFreeCameraNames[3] = {"Off", "Press R Stick", "Always"};
+bool sFreeCamInvertX = false;  // Invert Free Camera X / Y: flip the stick for the free camera only
+bool sFreeCamInvertY = false;
+// L Stick Cycle (Free Camera: Always): which D-Pad modes the L Stick press steps through. Items is always in it,
+// as the right stick no longer opens the C-menu then.
+bool sCycleMap = true;
+bool sCycleSpells = true;
+bool sCycleTricky = true;
 bool sSpellPad = true;    // left stick press: D-Pad spells
 // Freeze Blast Crosshair: the aim crosshair also shows while Freeze Blast is the staff's selected spell.
 bool sFreezeCrosshair = false;
@@ -476,7 +515,9 @@ const char* const kItemLabels[kItemCount] = {"Show FPS",      "Invert Look",   "
                                       "Rumble Blur",   "Free Aim",      "Aim Slowdown (Hold R)",  "Aim Sensitivity",
                                       "Fast Climbing", "Jump Off Wall",     "Autosave",      "Crosshair Colour",
                                       "Freeze Blast Crosshair", "Fast Run (Hold L)",    "Quick Turn (Tap L)",
-                                      "Free Camera (Press R Stick)", "D-Pad Spells (Press L Stick)",
+                                      "Free Camera", "D-Pad Spells (Press L Stick)",
+                                      "Invert Free Camera X", "Invert Free Camera Y", "L Stick Cycle: Map",
+                                      "L Stick Cycle: Spells", "L Stick Cycle: Tricky", "L Stick Cycle: Items",
                                       "HUD Edge Distance", "Minimap Opacity",
                                       "Restart",       "Close"};
 
@@ -533,6 +574,16 @@ const int* tab_items(int tab, int* count) {
         // Close / Back stays the last row.
         static int sorted[32];
         std::memcpy(sorted, base, sizeof(int) * n);
+        if (tab == kTabControls && sFreeCamera != 2) {
+            // the L Stick Cycle rows only matter with Free Camera: Always
+            int kept = 0;
+            for (int r = 0; r < n; ++r) {
+                if (sorted[r] < kItemCycleMap || sorted[r] > kItemCycleItems) {
+                    sorted[kept++] = sorted[r];
+                }
+            }
+            n = kept;
+        }
         std::stable_sort(sorted, sorted + n - 1,
                          [](int x, int y) { return label_before(tr(kItemLabels[x]), tr(kItemLabels[y])); });
         base = sorted;
@@ -1027,7 +1078,17 @@ void load_settings() {
         } else if (std::sscanf(line, "quick_turn=%d", &value) == 1) {
             sQuickTurn = value != 0;
         } else if (std::sscanf(line, "free_camera=%d", &value) == 1) {
-            sFreeCamera = value != 0;
+            sFreeCamera = value < 0 ? 0 : value > 2 ? 2 : value;  // 0 off, 1 press R stick, 2 always
+        } else if (std::sscanf(line, "free_camera_invert_x=%d", &value) == 1) {
+            sFreeCamInvertX = value != 0;
+        } else if (std::sscanf(line, "free_camera_invert_y=%d", &value) == 1) {
+            sFreeCamInvertY = value != 0;
+        } else if (std::sscanf(line, "r_stick_cycle_map=%d", &value) == 1) {
+            sCycleMap = value != 0;
+        } else if (std::sscanf(line, "r_stick_cycle_spells=%d", &value) == 1) {
+            sCycleSpells = value != 0;
+        } else if (std::sscanf(line, "r_stick_cycle_tricky=%d", &value) == 1) {
+            sCycleTricky = value != 0;
         } else if (std::sscanf(line, "spell_pad=%d", &value) == 1) {
             sSpellPad = value != 0;
         } else if (std::sscanf(line, "docked_res=%d", &value) == 1) {
@@ -1124,9 +1185,16 @@ void save_settings() {
     std::fprintf(f, "# minimap_opacity: the minimap, 0..100 (percent, steps of 10; 100 stock)\n"
                     "minimap_opacity=%d\n", sMinimapOpacity);
     std::fprintf(f, "# extra buttons: fast_run (hold L) 0 off, 1 125%%, 2 150%%, 3 175%%, 4 200%%; quick_turn (tap L),\n"
-                    "# free_camera (right stick press), spell_pad (left stick press) 1 on, 0 off\n"
-                    "fast_run=%d\nquick_turn=%d\nfree_camera=%d\nspell_pad=%d\n",
-                 sFastRun, sQuickTurn ? 1 : 0, sFreeCamera ? 1 : 0, sSpellPad ? 1 : 0);
+                    "# spell_pad (left stick press) 1 on, 0 off\n"
+                    "fast_run=%d\nquick_turn=%d\nspell_pad=%d\n",
+                 sFastRun, sQuickTurn ? 1 : 0, sSpellPad ? 1 : 0);
+    std::fprintf(f, "# free_camera: 0 off, 1 right stick press, 2 always; free_camera_invert_x / _y 1 flips the stick;\n"
+                    "# r_stick_cycle_map / _spells / _tricky: 1 when the right stick press (free_camera=2) steps to\n"
+                    "# that D-Pad mode (items is always in the cycle)\n"
+                    "free_camera=%d\nfree_camera_invert_x=%d\nfree_camera_invert_y=%d\nr_stick_cycle_map=%d\n"
+                    "r_stick_cycle_spells=%d\nr_stick_cycle_tricky=%d\n",
+                 sFreeCamera, sFreeCamInvertX ? 1 : 0, sFreeCamInvertY ? 1 : 0, sCycleMap ? 1 : 0,
+                 sCycleSpells ? 1 : 0, sCycleTricky ? 1 : 0);
     std::fprintf(f, "# shader_pack: 1 use the shader pack (cache/shaderdb/) beside your own shaders, 0 only yours"
                     " (at next start)\nshader_pack=%d\n", sShaderPack ? 1 : 0);
     std::fprintf(f, "# shader_offer: 1 offer to download the shader pack at start while none is installed, 0 never\n"
@@ -1285,7 +1353,20 @@ void toggle(int item, int direction) {
     } else if (item == kItemQuickTurn) {
         sQuickTurn = !sQuickTurn;
     } else if (item == kItemFreeCamera) {
-        sFreeCamera = !sFreeCamera;
+        // Off -> Press R Stick -> Always (A and Right forward, Left back)
+        sFreeCamera = (sFreeCamera + (direction < 0 ? 2 : 1)) % 3;
+    } else if (item == kItemFreeCamInvertX) {
+        sFreeCamInvertX = !sFreeCamInvertX;
+    } else if (item == kItemFreeCamInvertY) {
+        sFreeCamInvertY = !sFreeCamInvertY;
+    } else if (item == kItemCycleMap) {
+        sCycleMap = !sCycleMap;
+    } else if (item == kItemCycleSpells) {
+        sCycleSpells = !sCycleSpells;
+    } else if (item == kItemCycleTricky) {
+        sCycleTricky = !sCycleTricky;
+    } else if (item == kItemCycleItems) {
+        // always in the cycle: nothing to change
     } else if (item == kItemSpellPad) {
         sSpellPad = !sSpellPad;
     } else if (item == kItemLanguage) {
@@ -1411,6 +1492,7 @@ extern "C" int sfaTrickyPadState(int* usable);  // 0.c: Tricky's learned command
 extern "C" void sfaTrickyPadCommand(int dir);   // 0.c: give that direction's command to Tricky
 extern "C" void sfaCameraSnapBehind(int frames);                                    // camera DLL 66
 extern "C" int sfaCMenuBusy(void);  // 0.c: the C-menu (item menu) is open, opening or closing
+extern "C" int sfaPlayFree(void);   // 0.c: free play (not paused, no cut scene, no view finder)
 extern "C" void fhHudPush(int anchor);  // port/src/fh_hud_aspect.c (anchors below match fh_hud_aspect.h)
 constexpr int kFhHudLeft = 1, kFhHudBottom = 0x20;  // FH_HUD_LEFT, FH_HUD_BOTTOM
 extern "C" void fhHudPop(void);
@@ -1448,6 +1530,13 @@ const char* const kSpellShort[7] = {"Fire", "Freeze", "Disguise", "Quake", "Quak
 const int kSpellDir[7] = {3, 1, 2, 2, 2, 0, 0};
 const int kSpellPages[7] = {3, 3, 2, 1, 1, 2, 1};
 unsigned sRStickFrame = 0;        // last frame the right stick was pushed (it opens / steers the C-menu)
+// L Stick Cycle (Free Camera: Always): what the D-Pad does, stepped by the L Stick press and kept until the next.
+enum { kPadMap, kPadSpells, kPadSpells2, kPadTricky, kPadItems, kPadModeCount };
+int sPadMode = kPadMap;
+const char* const kPadModeNames[kPadModeCount] = {"Map", "Spells", "Spells", "Tricky", "Items"};
+Uint64 sPadToastMs = 0;           // when the mode last changed: its name shows for a moment (draw_pad_toast)
+bool sItemPad = false;            // Items mode in free play: the D-Pad is sent to the game as the C-Stick
+s8 sItemStickX = 0, sItemStickY = 0;  // that C-Stick value (GameCube units, up positive), 0 with no D-Pad held
 bool sPlayPrev[SDL_GAMEPAD_BUTTON_COUNT];  // raw button state last frame (the menu's copy gets stick presses)
 u32 sStripBits = 0;                 // GameCube bits taken out of port 1 while a mode uses their buttons
 bool sStripStick = false;          // C-Stick zeroed (free camera)
@@ -1479,6 +1568,15 @@ float stick_axis(SDL_Gamepad* pad, SDL_GamepadAxis axis) {
     const float v = SDL_GetGamepadAxis(pad, axis) / 32767.0f;
     const float a = std::fabs(v);
     return a < 0.15f ? 0.0f : (v < 0 ? -1.0f : 1.0f) * std::fmin(1.0f, (a - 0.15f) / 0.85f);
+}
+
+// L Stick Cycle: a mode is in the cycle (its row is on; Items always), and it has something to show right now.
+bool pad_mode_enabled(int m) {
+    return m == kPadMap ? sCycleMap : m == kPadTricky ? sCycleTricky : m == kPadItems ? true : sCycleSpells;
+}
+bool pad_mode_usable(int m) {
+    return m == kPadSpells ? sSpellCount > 0 : m == kPadSpells2 ? sSpellTwoPages : m == kPadTricky ? sTrickyOwned != 0
+                                                                                                    : true;
 }
 
 // The listed spell (index into sSpellRows) on this page and D-Pad direction, or -1.
@@ -1538,7 +1636,10 @@ void update_play_buttons(SDL_Gamepad* pad, const bool down[], SDL_GamepadButton 
     // sfaFreeCamTick); any other camera (talking, aiming, first person, vehicles, cut scenes) ends it.
     ++sFrameNo;
     const bool camUsable = sFrameNo - sNormalCamFrame <= 2;
-    const bool camFree = sFreeCamera && !bound_to_game(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+    const bool camFree = sFreeCamera > 0 && !bound_to_game(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+    // Free Camera: Always: on whenever the normal camera runs, nothing turns it off (the R Stick press does
+    // nothing then); the L Stick press steps the L Stick Cycle (below), as it opens D-Pad Spells otherwise.
+    const bool camAlways = camFree && sFreeCamera == 2;
     // A right stick press that comes with a push of the stick, or while the C-menu is up, belongs to the C-menu:
     // it does not start the free camera (pushed this frame or in the last 15 frames, about a quarter second).
     if (!sFreeCamOn && (std::fabs(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX)) > 0.3f * 32767.0f ||
@@ -1546,7 +1647,9 @@ void update_play_buttons(SDL_Gamepad* pad, const bool down[], SDL_GamepadButton 
         sRStickFrame = sFrameNo;
     }
     const bool cMenuInUse = sfaCMenuBusy() != 0 || sFrameNo - sRStickFrame <= 15;
-    if (sFreeCamOn && (!camFree || !camUsable)) {
+    if (camAlways) {
+        sFreeCamOn = camUsable;
+    } else if (sFreeCamOn && (!camFree || !camUsable)) {
         sFreeCamOn = false;
     } else if (pressed[SDL_GAMEPAD_BUTTON_RIGHT_STICK] && camFree) {
         if (sFreeCamOn) {
@@ -1559,8 +1662,9 @@ void update_play_buttons(SDL_Gamepad* pad, const bool down[], SDL_GamepadButton 
         sFreeCamOn = false;
         sfaCameraSnapBehind(20);
     }
-    sFreeCamX = sFreeCamOn ? stick_axis(pad, SDL_GAMEPAD_AXIS_RIGHTX) : 0.0f;
-    sFreeCamY = sFreeCamOn ? stick_axis(pad, SDL_GAMEPAD_AXIS_RIGHTY) : 0.0f;
+    // Invert Free Camera X / Y flip the stick here, so the camera (DLL 66) gets the values it should act on
+    sFreeCamX = sFreeCamOn ? stick_axis(pad, SDL_GAMEPAD_AXIS_RIGHTX) * (sFreeCamInvertX ? -1.0f : 1.0f) : 0.0f;
+    sFreeCamY = sFreeCamOn ? stick_axis(pad, SDL_GAMEPAD_AXIS_RIGHTY) * (sFreeCamInvertY ? -1.0f : 1.0f) : 0.0f;
 
     // D-Pad Spells: the left stick press opens the panel on the spells, a second press shows Tricky's commands
     // (when he is with Fox), the next closes it; B closes it. On the spells Up / Right / Down / Left put that spell
@@ -1571,7 +1675,42 @@ void update_play_buttons(SDL_Gamepad* pad, const bool down[], SDL_GamepadButton 
     const bool padFree = sSpellPad && !bound_to_game(SDL_GAMEPAD_BUTTON_LEFT_STICK);
     const bool has0 = spell_page_has(0), has1 = spell_page_has(1);
     sSpellTwoPages = has0 && has1;
-    if (sSpellOpen && (!padFree || (sSpellTricky ? sTrickyOwned == 0 : sSpellCount == 0))) {
+    bool padInput = false;  // the open panel takes this frame's D-Pad presses
+    sItemPad = false;
+    if (camAlways) {
+        // L Stick Cycle: the L Stick press steps to the next mode that is on and has something to show (Items
+        // always does, so the search ends); the mode stays until the next press. A mode with nothing to show
+        // right now (no spells yet, Tricky away, a cut scene) leaves the D-Pad to the game until it has again.
+        if (!pad_mode_enabled(sPadMode)) {
+            sPadMode = sCycleMap ? kPadMap : kPadItems;
+        }
+        if (pressed[SDL_GAMEPAD_BUTTON_LEFT_STICK] && !bound_to_game(SDL_GAMEPAD_BUTTON_LEFT_STICK)) {
+            int m = sPadMode;
+            do {
+                m = (m + 1) % kPadModeCount;
+            } while (!pad_mode_enabled(m) || !pad_mode_usable(m));
+            sPadMode = m;
+            sPadToastMs = SDL_GetTicks();
+            std::printf("[sfa-nx] l stick cycle: d-pad %s%s\n", kPadModeNames[m], m == kPadSpells2 ? " 2" : "");
+        }
+        const int mode = sPadMode == kPadSpells2 && !sSpellTwoPages ? kPadSpells : sPadMode;
+        sSpellTricky = mode == kPadTricky;
+        sSpellOpen = sSpellTricky ? sTrickyOwned != 0 : (mode == kPadSpells || mode == kPadSpells2) && sSpellCount > 0;
+        if (!sSpellTricky) {
+            sSpellPage = mode == kPadSpells2 ? 1 : (has0 ? 0 : 1);
+        }
+        padInput = sSpellOpen;
+        // Items: the D-Pad is the C-Stick (opens the C-menu, then steers it as the right stick does with the
+        // other Free Camera settings); only in free play, so the D-Pad keeps working in the game's own menus.
+        sItemPad = mode == kPadItems && sfaPlayFree() != 0;
+        sItemStickX = sItemStickY = 0;
+        if (sItemPad) {
+            sItemStickX = static_cast<s8>((down[SDL_GAMEPAD_BUTTON_DPAD_RIGHT] ? 100 : 0) -
+                                          (down[SDL_GAMEPAD_BUTTON_DPAD_LEFT] ? 100 : 0));
+            sItemStickY = static_cast<s8>((down[SDL_GAMEPAD_BUTTON_DPAD_UP] ? 100 : 0) -
+                                          (down[SDL_GAMEPAD_BUTTON_DPAD_DOWN] ? 100 : 0));
+        }
+    } else if (sSpellOpen && (!padFree || (sSpellTricky ? sTrickyOwned == 0 : sSpellCount == 0))) {
         sSpellOpen = false;
     } else if (pressed[SDL_GAMEPAD_BUTTON_LEFT_STICK] && padFree) {
         if (!sSpellOpen) {
@@ -1587,6 +1726,9 @@ void update_play_buttons(SDL_Gamepad* pad, const bool down[], SDL_GamepadButton 
     } else if (sSpellOpen && pressed[bButton]) {
         sSpellOpen = false;
     } else if (sSpellOpen) {
+        padInput = true;
+    }
+    if (padInput) {
         static const SDL_GamepadButton kDir[4] = {SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
                                                   SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT};
         if (sSpellTricky) {
@@ -1598,8 +1740,8 @@ void update_play_buttons(SDL_Gamepad* pad, const bool down[], SDL_GamepadButton 
         } else {
             if (!(sSpellPage == 0 ? has0 : has1)) {
                 sSpellPage = has0 ? 0 : 1;  // the page in view always has a spell
-            } else if (sSpellTwoPages && pressed[SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER]) {
-                sSpellPage ^= 1;
+            } else if (sSpellTwoPages && !camAlways && pressed[SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER]) {
+                sSpellPage ^= 1;  // with the L Stick Cycle, page 2 is its own step instead
             }
             for (int d = 0; d < 4; ++d) {
                 const int at = spell_at(sSpellPage, d);
@@ -1612,13 +1754,13 @@ void update_play_buttons(SDL_Gamepad* pad, const bool down[], SDL_GamepadButton 
 
     // What the PADRead filter takes out of port 1 next frame, so the game does not also act on these presses.
     sStripBits = 0;
-    if (sFreeCamOn || sSpellOpen) {
-        sStripBits |= PAD_BUTTON_B;  // B closes the mode instead of its game action
+    if ((sFreeCamOn || sSpellOpen) && !camAlways) {
+        sStripBits |= PAD_BUTTON_B;  // B closes the mode instead of its game action (nothing closes with Always)
     }
-    if (sSpellOpen) {
-        // the D-Pad picks spells (the minimap would change view / zoom), R flips the page
+    if (sSpellOpen || sItemPad) {
+        // the D-Pad picks spells or steers the C-menu (the minimap would change view / zoom), R flips the page
         sStripBits |= PAD_BUTTON_UP | PAD_BUTTON_DOWN | PAD_BUTTON_LEFT | PAD_BUTTON_RIGHT;
-        if (sSpellTwoPages && !sSpellTricky) {
+        if (sSpellOpen && sSpellTwoPages && !sSpellTricky && !camAlways) {
             sStripBits |= bits_bound_to(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
         }
     }
@@ -2185,7 +2327,9 @@ void draw_menu() {
                                      sTexBc1, sHdTextures, false, fhHudAspectEnabled() != 0, false, false, false, false,
                                      sShaderPack, false, sfa_log_extra() != 0,
                                      sRumbleBlur, sFreeAim, sAimSlowdown, false, sFastClimb, sWallJump, sAutoSave, false,
-                                     sFreezeCrosshair, false, sQuickTurn, sFreeCamera, sSpellPad, false,
+                                     sFreezeCrosshair, false, sQuickTurn, false, sSpellPad,
+                                     sFreeCamInvertX, sFreeCamInvertY, sCycleMap, sCycleSpells, sCycleTricky, true,
+                                     false,
                                      false, false, false};
     // Reserve the tallest shown page's height (the list and the fixed pages; the Mods page only while it is
     // open, as it can be long) plus a Restart row, so moving between pages or a Restart row appearing does
@@ -2315,6 +2459,10 @@ void draw_menu() {
             }
         } else if (i == kItemHudEdge) {
             std::snprintf(v, vs, "< %s >", T(kHudEdgeNames[fhHudEdgeLevel()]));
+        } else if (i == kItemFreeCamera) {
+            std::snprintf(v, vs, "< %s >", T(kFreeCameraNames[sFreeCamera]));
+        } else if (i == kItemCycleItems) {
+            std::snprintf(v, vs, "%s", T("Required"));
         } else if (i == kItemMinimapOpacity) {
             std::snprintf(v, vs, "< %d%% >", sMinimapOpacity);
         } else {
@@ -2405,6 +2553,24 @@ extern "C" void sfaSwitchMenuReleaseServices(void) {
 
 // Called once per frame from VIWaitForRetrace (port/src/vi_shim.c), inside Aurora's ImGui frame. Loads the
 // settings on the first call, then handles input, the shader tour and the overlays.
+// L Stick Cycle: "D-Pad: <mode>" for 1.5 s after the L Stick press changed it, above the minimap, fading out over
+// the last 0.3 s; text only with a drop shadow, like the FPS counter.
+void draw_pad_toast() {
+    const Uint64 age = SDL_GetTicks() - sPadToastMs;
+    if (sPadToastMs == 0 || age >= 1500) {
+        return;
+    }
+    char text[64];
+    std::snprintf(text, sizeof(text), "%s: %s%s", tr("D-Pad"), tr(kPadModeNames[sPadMode]),
+                  sPadMode == kPadSpells2 ? " 2" : "");
+    const int alpha = age < 1200 ? 255 : static_cast<int>(255 * (1500 - age) / 300);
+    ImDrawList* list = ImGui::GetForegroundDrawList();
+    const float size = 30.0f;
+    const ImVec2 pos(48.0f, ImGui::GetIO().DisplaySize.y * 0.6f);
+    list->AddText(ImGui::GetFont(), size, ImVec2(pos.x + 2, pos.y + 2), IM_COL32(0, 0, 0, alpha * 200 / 255), text);
+    list->AddText(ImGui::GetFont(), size, pos, IM_COL32(255, 255, 255, alpha), text);
+}
+
 extern "C" void sfaSwitchMenuFrame(void) {
     if (!sLoaded) {
         load_settings();
@@ -2477,6 +2643,8 @@ extern "C" void sfaSwitchMenuFrame(void) {
         draw_menu();
     } else if (sOffer != 0) {
         draw_offer();
+    } else {
+        draw_pad_toast();
     }
 }
 
@@ -2577,6 +2745,10 @@ extern "C" void sfaSwitchMenuFilterPad(void* status) {
             if (sStripStick) {
                 pads[0].substickX = 0;
                 pads[0].substickY = 0;
+            }
+            if (sItemPad && (sItemStickX != 0 || sItemStickY != 0)) {
+                pads[0].substickX = sItemStickX;  // L Stick Cycle Items: the D-Pad as the C-Stick
+                pads[0].substickY = sItemStickY;
             }
         }
         return;

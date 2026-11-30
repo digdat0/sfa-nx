@@ -995,13 +995,13 @@ void CameraModeNormal_free(CameraObject* camera) {
 
 #ifdef __SWITCH__
 // SFA-NX extra buttons (switch/src/switch_menu.cpp update_play_buttons) on the normal follow camera:
-//   Free Camera (right stick press): the right stick orbits the camera round Fox (x) and raises / lowers it (y).
+//   Free Camera (right stick press, or always with Free Camera: Always): the right stick orbits the camera round
+//   Fox (x) and raises / lowers it (y). switch_menu.cpp applies Invert Free Camera X / Y to the stick values.
 //   Quick Turn (tap L, player.c) and leaving the free camera: the camera swings round behind Fox over a few frames.
 // The camera keeps the distance the follow code gave it; only its direction round the target and, for the free
 // camera, its height change. Everything after (collision traces, pitch, yaw from the position) runs as before.
 int sfaFreeCamStick(float* x, float* y); // switch_menu.cpp: 1 while the free camera is on
 void sfaFreeCamTick(void);               // switch_menu.cpp: the normal camera ran this frame
-int sfaSwitchInvertLook(void);           // switch_menu.cpp Invert Look
 float atan2f(float y, float x);          // newlib libm
 static f32 sSfaSnapLeft;                 // frames left of a swing behind the target, 0 none
 static f32 sSfaFreeCamHeight;            // free camera: height above the target's feet
@@ -1032,10 +1032,11 @@ static void sfaCameraOrbit(CameraObject* camera, GameObject* target)
     // The camera's bearing from the target, in the convention of camcontrol_getTargetPosition: the camera
     // sits at target + (sin a, cos a) * distance, and a = the target's rotX puts it behind the target.
     ang = atan2f(rx, rz);
-    if (on) {
+    if (on && sx != 0.0f) {
         sSfaSnapLeft = 0.0f;
         ang += 0.045f * sx * timeDelta;  // about 2.7 radians a second at full tilt
     } else if (sSfaSnapLeft > 0.0f) {
+        // a swing behind the target (Quick Turn); also with the free camera on while its stick is still
         d = 3.1415927f * (f32)target->anim.rotX / 32768.0f - ang;
         while (d > 3.1415927f) {
             d -= 6.2831853f;
@@ -1055,7 +1056,8 @@ static void sfaCameraOrbit(CameraObject* camera, GameObject* target)
 }
 
 // Free camera height, after CameraModeNormal_updateSlide (which would pull it back to its usual band). Stick
-// up lowers the camera to look up, like the game's other look controls; Invert Look flips it.
+// up lowers the camera to look up, like the game's other look controls; Invert Free Camera Y flips it (the stick
+// value comes already flipped from switch_menu.cpp).
 static void sfaCameraFreeHeight(CameraObject* camera, GameObject* target)
 {
     f32 sx, sy;
@@ -1068,9 +1070,6 @@ static void sfaCameraFreeHeight(CameraObject* camera, GameObject* target)
     if (!sSfaFreeCamWasOn) {
         sSfaFreeCamHeight = camera->anim.worldPosY - target->anim.worldPosY;
         sSfaFreeCamWasOn = 1;
-    }
-    if (sfaSwitchInvertLook()) {
-        sy = -sy;
     }
     sSfaFreeCamHeight += 1.5f * sy * timeDelta;
     sSfaFreeCamHeight = sSfaFreeCamHeight < 5.0f ? 5.0f : (sSfaFreeCamHeight > 140.0f ? 140.0f : sSfaFreeCamHeight);
