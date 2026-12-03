@@ -85,10 +85,13 @@ bool sInvertLook = false;
 // (switch/patches/sdl-dusklight-sfa-nx-rumble.patch). Applies at once.
 bool sRumble = true;
 bool sLoaded;
-bool sGpuBoost = false;
-int sCompression = 0;
-bool sZcull = false;
-bool sTexBc1 = false;
+// Handheld GPU clock 460 MHz (a retail profile) is on by default: at 307 MHz busy areas like Thorntail are
+// GPU-bound at 40-48 fps.
+bool sGpuBoost = true;
+// Render compression (colour + depth) and Z-cull are on by default since v1.0.8: same picture, less GPU work.
+int sCompression = 2;
+bool sZcull = true;
+bool sTexBc1 = true;  // BC1 textures: on by default since v1.0.8 (less texture bandwidth)
 bool sHdTextures = true;
 bool sBootHdTextures = true;
 // Shader Pack (switch_menu.ini shader_pack, read at start by shaderdb_switch.cpp): use the shader database
@@ -303,9 +306,9 @@ const char* tr(const char* english) {
     return english;
 }
 int sHdTextureMb = 512;
-int sBootCompression = 0;
-bool sBootZcull = false;
-bool sBootTexBc1 = false;
+int sBootCompression = 2;
+bool sBootZcull = true;
+bool sBootTexBc1 = true;
 
 // Frame step: advance game time by whole 60 Hz frames (on) or by the measured frame time (off).
 // Pacing: wait for the display's vsync (on, vsync_switch.cpp) or a CPU timer (off).
@@ -971,6 +974,8 @@ bool sApmSaved;
 u32 sApmOriginal;
 bool sClkrstTried;  // clkrstInitialize attempted (once, by log_clocks)
 bool sClkrstReady;  // clkrst open; closed again by sfaSwitchMenuReleaseServices
+bool sClockChecked;   // the start-up check for a clock tool has run (once per process)
+bool sExternalClock;  // a clock tool (sys-clk, Horizon-OC) had the GPU above stock at start: leave apm alone
 
 // Current clock of one module (CPU, GPU, memory) in MHz, or 0 if clkrst is unavailable (as in Ryujinx).
 u32 clock_mhz(PcvModuleId module) {
@@ -1028,6 +1033,31 @@ void apply_gpu_clock() {
     if (!sApmReady) {
         sApmReady = R_SUCCEEDED(apmInitialize());
     }
+    if (!sClockChecked) {
+        // Before we change anything: if the GPU already runs above the stock clock for this mode (307 MHz
+        // handheld, 768 MHz docked), an overclock tool is in charge and its clocks win. clkrst is opened the
+        // same way log_clocks does; unavailable (Ryujinx) reads 0, which counts as stock.
+        sClockChecked = true;
+        if (!sClkrstTried) {
+            sClkrstTried = true;
+            sClkrstReady = R_SUCCEEDED(clkrstInitialize());
+        }
+        ApmPerformanceMode mode = ApmPerformanceMode_Normal;
+        if (sApmReady) {
+            apmGetPerformanceMode(&mode);
+        }
+        const u32 stock = mode == ApmPerformanceMode_Boost ? 768 : 307;
+        const u32 gpu = sClkrstReady ? clock_mhz(PcvModuleId_GPU) : 0;
+        sExternalClock = gpu > stock;
+        if (sExternalClock) {
+            std::printf("[sfa-nx] clocks: GPU already at %u MHz (stock %u), leaving the clock to the system\n", gpu,
+                        stock);
+        }
+    }
+    if (sExternalClock) {
+        log_clocks("(GPU clock external)");
+        return;
+    }
     if (sApmReady && !sApmSaved) {
         sApmSaved = R_SUCCEEDED(apmGetPerformanceConfiguration(ApmPerformanceMode_Normal, &sApmOriginal));
     }
@@ -1043,9 +1073,66 @@ void apply_gpu_clock() {
     log_clocks(sGpuBoost ? "(GPU clock 460 MHz)" : "(GPU clock system)");
 }
 
+// Version of the settings file layout, written as settings_version. 2 (v1.0.8): the GPU clock, render
+// compression, Z-cull and BC1 textures became on by default. They sit on the Debug page players never see, so
+// a 0 saved for them by an older version was only the old default.
+constexpr int kSettingsVersion = 2;
+bool sMigrated;  // migrate_settings has run (once per process)
+
+// Brings an older switch_menu.ini up to kSettingsVersion, once, before anything reads it (the renderer reads
+// some keys at start through ini_value, before the menu's load_settings). The new values are appended: every
+// reader takes the last line for a key, so they win over the old ones, and the next save rewrites the file.
+void migrate_settings() {
+    if (sMigrated) {
+        return;
+    }
+    sMigrated = true;
+    FILE* f = std::fopen(kSettingsPath, "r");
+    if (f == nullptr) {
+        return;  // no file: the built-in defaults are already the new ones
+    }
+    char line[256];
+    int version = 1;  // files from before settings_version have no line for it
+    int v;
+    while (std::fgets(line, sizeof(line), f) != nullptr) {
+        if (std::sscanf(line, "settings_version=%d", &v) == 1) {
+            version = v;
+        }
+    }
+    std::fclose(f);
+    if (version >= kSettingsVersion) {
+        return;
+    }
+    f = std::fopen(kSettingsPath, "a");
+    if (f == nullptr) {
+        return;
+    }
+    // Leading newline in case the old file's last line has none.
+    std::fprintf(f, "\n# settings_version 2: GPU clock, render compression, Z-cull and BC1 textures on\n"
+                    "gpu_clock=1\ncompression=2\nzcull=1\ntexture_bc1=1\nsettings_version=%d\n",
+                 kSettingsVersion);
+    std::fclose(f);
+    std::printf("[sfa-nx] settings: migrated switch_menu.ini from version %d to %d (performance options on)\n",
+                version, kSettingsVersion);
+}
+
+// Default for a key with no line in the ini. The renderer and Aurora pass 0 for the performance options that
+// became on by default in settings version 2; their new defaults live here so those callers need no change.
+int ini_default(const char* key, int def) {
+    if (std::strcmp(key, "compression") == 0) {
+        return 2;  // colour + depth
+    }
+    if (std::strcmp(key, "zcull") == 0 || std::strcmp(key, "texture_bc1") == 0) {
+        return 1;
+    }
+    return def;
+}
+
 // One integer "key=value" from switch_menu.ini (the last one wins); used by the renderer and Aurora to
 // read the at-next-start settings through sfaSwitchMenuIniValue.
 int ini_value(const char* key, int def) {
+    migrate_settings();
+    def = ini_default(key, def);
     FILE* f = std::fopen(kSettingsPath, "r");
     if (f == nullptr) {
         return def;
@@ -1069,6 +1156,7 @@ int ini_value(const char* key, int def) {
 // Reads switch_menu.ini on the first menu frame and applies each setting. Unknown lines are ignored.
 void load_settings() {
     sLoaded = true;
+    migrate_settings();  // usually already done by the renderer's first ini_value
     sClearShaders = shader_clear_pending();
     FILE* f = std::fopen(kSettingsPath, "r");
     if (f == nullptr) {
@@ -1101,6 +1189,7 @@ void load_settings() {
         } else if (std::sscanf(line, "renderer=%d", &value) == 1) {
             aurora_set_direct_renderer(value != 0);
         } else if (std::sscanf(line, "gpu_clock=%d", &value) == 1) {
+            // An older file's 0 was turned into 1 by migrate_settings (settings version 2).
             sGpuBoost = value != 0;
         } else if (std::sscanf(line, "compression=%d", &value) == 1) {
             sCompression = value < 0 ? 0 : value > 2 ? 2 : value;
@@ -1234,7 +1323,9 @@ void save_settings() {
     std::fprintf(f, "# frame_step: 1 whole frames, 0 measured\nframe_step=%d\n", sWholeSteps ? 1 : 0);
     std::fprintf(f, "# pacing: 1 display vsync, 0 timer\npacing=%d\n", sVsyncPace ? 1 : 0);
     std::fprintf(f, "# renderer: 1 direct, 0 dawn\nrenderer=%d\n", aurora_direct_renderer() ? 1 : 0);
-    std::fprintf(f, "# gpu_clock: 1 460 MHz handheld, 0 system\ngpu_clock=%d\n", sGpuBoost ? 1 : 0);
+    std::fprintf(f, "# settings_version: file layout, for migrations (do not edit)\nsettings_version=%d\n",
+                 kSettingsVersion);
+    std::fprintf(f, "# gpu_clock: 1 460 MHz handheld (default), 0 system\ngpu_clock=%d\n", sGpuBoost ? 1 : 0);
     std::fprintf(f, "# compression: 0 off, 1 colour, 2 colour and depth (at next start)\ncompression=%d\n",
                  sCompression);
     std::fprintf(f, "zcull=%d\ntexture_bc1=%d\n", sZcull ? 1 : 0, sTexBc1 ? 1 : 0);
@@ -2498,7 +2589,8 @@ void draw_menu() {
                 std::snprintf(v, vs, "< Route %d > start", sfaShaderTourRoute());
             }
         } else if (i == kItemGpuClock) {
-            std::snprintf(v, vs, "%s", sGpuBoost ? "460 MHz (handheld)" : "System");
+            // External: a clock tool had the GPU above stock at start, so the setting is not applied.
+            std::snprintf(v, vs, "%s", sExternalClock ? "External" : sGpuBoost ? "460 MHz (handheld)" : "System");
         } else if (i == kItemCompression) {
             static const char* const kNames[3] = {"Off", "Colour", "Colour + depth"};
             std::snprintf(v, vs, "< %s >%s", kNames[sCompression], sCompression != sBootCompression ? "  (restart)" : "");
