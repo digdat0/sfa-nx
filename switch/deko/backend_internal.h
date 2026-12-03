@@ -101,6 +101,9 @@ void gpu_operation_end(bool flushBoundary);
 void gpu_operation_image_copy(const Tex &source, const Tex &destination,
                               const WGPUTexelCopyTextureInfo &src,
                               const WGPUTexelCopyTextureInfo &dst);
+// SFA-NX: the same record for a buffer-to-image upload (source GPU address and bytes, destination texture).
+void gpu_operation_buffer_upload(const Tex &destination, uint32_t mip, const WGPUOrigin3D &origin,
+                                 uint64_t srcAddress, uint64_t srcBytes);
 #ifdef COS_DK_GPU_FLUSHES
 void gpu_operation_queue_submitted();
 #endif

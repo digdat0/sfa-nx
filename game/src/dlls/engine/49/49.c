@@ -968,8 +968,9 @@ MinimapResourceDescriptor Minimap_funcs = {
  * scope while the panel is open and the minimap is not run. Draws the minimap's own D-Pad icon
  * (MINIMAP_TEXTURE_COMPASS) at 1.5x and each spell's short name on its side in the game's HUD font (charset 3,
  * the minimap's): Up centred above, Right after it, Down centred below, Left ending at it. The spell on Y is
- * yellow, a Tricky command he cannot do right now grey; "R 1/2" or "R 2/2" sits at the lower right when there are two pages. All in 640x480 HUD units, so the
- * widescreen HUD mapping places it like the minimap. */
+ * yellow, a Tricky command he cannot do right now grey; "1/2" or "2/2" sits at the lower right when there are two
+ * pages, clear of the Down name. Every alpha is scaled by Minimap Opacity, like the minimap it replaces. All in
+ * 640x480 HUD units, so the widescreen HUD mapping places it like the minimap. */
 void sfaMinimapDrawSpellPad(void) {
     const char* names[4];
     f32 w[4];
@@ -980,7 +981,14 @@ void sfaMinimapDrawSpellPad(void) {
     f32 x, y;
     int yellow, grey, page, d, prevCharset;
     char hint[8];
+    f32 hintX;
+    /* Minimap Opacity in percent: scales the icon's and the names' alphas (0 draws nothing) */
+    const int pct = sfaMinimapOpacity();
+#define SFA_PAD_ALPHA(a) ((u8)((a) * pct / 100))
 
+    if (pct <= 0) {
+        return;
+    }
     sfaSpellPadLabels(names, &yellow, &grey, &page);
     prevCharset = gameTextGetCharset();
     gameTextSetCharset(3, 3);
@@ -1002,7 +1010,7 @@ void sfaMinimapDrawSpellPad(void) {
     y = 440.0f - h - gap - size;
     if (gMinimapCompassTexture != NULL) {
         GXSetScissor(0, 0, 0x280, 0x1e0);
-        drawTexture(gMinimapCompassTexture, x, y, 0xff, 0x180);
+        drawTexture(gMinimapCompassTexture, x, y, SFA_PAD_ALPHA(0xff), 0x180);
     }
     px[0] = x + 0.5f * (size - w[0]);
     py[0] = y - gap - h;
@@ -1017,24 +1025,30 @@ void sfaMinimapDrawSpellPad(void) {
             continue;
         }
         /* a dark copy one unit down-right first, so the name reads over bright scenery */
-        gameTextSetColor(0, 0, 0, 0xc0);
+        gameTextSetColor(0, 0, 0, SFA_PAD_ALPHA(0xc0));
         gameTextShowStr((char*)names[d], 0x93, (int)px[d] + 1, (int)py[d] + 1);
         if (d == yellow) {
-            gameTextSetColor(0xff, 0xdc, 0x3c, 0xff);
+            gameTextSetColor(0xff, 0xdc, 0x3c, SFA_PAD_ALPHA(0xff));
         } else if (grey & (1 << d)) {
-            gameTextSetColor(0x8c, 0x8c, 0x96, 0xff); /* a Tricky command he cannot do right now */
+            gameTextSetColor(0x8c, 0x8c, 0x96, SFA_PAD_ALPHA(0xff)); /* a Tricky command he cannot do right now */
         } else {
-            gameTextSetColor(0xff, 0xff, 0xff, 0xff);
+            gameTextSetColor(0xff, 0xff, 0xff, SFA_PAD_ALPHA(0xff));
         }
         gameTextShowStr((char*)names[d], 0x93, (int)px[d], (int)py[d]);
     }
     if (page != 0) {
-        sprintf(hint, "R %d/2", page);
-        gameTextSetColor(0, 0, 0, 0xc0);
-        gameTextShowStr(hint, 0x93, (int)(x + size + gap) + 1, (int)py[2] + 1);
-        gameTextSetColor(0xc8, 0xc8, 0xd2, 0xff);
-        gameTextShowStr(hint, 0x93, (int)(x + size + gap), (int)py[2]);
+        sprintf(hint, "%d/2", page);
+        /* right of the icon, and at least a wide gap past the end of the Down name on the same row */
+        hintX = x + size + gap;
+        if (names[2] != NULL && px[2] + w[2] + 3.0f * gap > hintX) {
+            hintX = px[2] + w[2] + 3.0f * gap;
+        }
+        gameTextSetColor(0, 0, 0, SFA_PAD_ALPHA(0xc0));
+        gameTextShowStr(hint, 0x93, (int)hintX + 1, (int)py[2] + 1);
+        gameTextSetColor(0xc8, 0xc8, 0xd2, SFA_PAD_ALPHA(0xff));
+        gameTextShowStr(hint, 0x93, (int)hintX, (int)py[2]);
     }
     gameTextSetCharset(prevCharset, 3);
+#undef SFA_PAD_ALPHA
 }
 #endif

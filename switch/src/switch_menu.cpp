@@ -32,7 +32,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cfloat>
-#include <cmath>  // std::fabs for the left stick menu navigation
+#include <cmath>  // std::fabs for the left stick menu navigation, std::pow / std::sqrt for the stick curve
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -260,11 +260,17 @@ constexpr Translation kTranslations[] = {
     {"Gameplay", {"Jouabilité", "Spielablauf", "Giocabilità", "Jugabilidad"}},
     {"Controls", {"Commandes", "Steuerung", "Controlli", "Controles"}},
     {"Display", {"Affichage", "Anzeige", "Schermo", "Pantalla"}},
+    {"HUD", {"ATH", "HUD", "HUD", "HUD"}},
     {"Mods", {"Mods", "Mods", "Mod", "Mods"}},
     {"System", {"Système", "System", "Sistema", "Sistema"}},
     {"Minimap Opacity", {"Opacité de la mini-carte", "Minikarten-Deckkraft", "Opacità della minimappa",
                          "Opacidad del minimapa"}},
     {"HUD Edge Distance", {"Marge de l'ATH", "HUD-Randabstand", "Margine HUD", "Margen del HUD"}},
+    {"Hide HUD", {"Masquer l'ATH", "HUD ausblenden", "Nascondi HUD", "Ocultar HUD"}},
+    {"Left Stick Sensitivity", {"Sensibilité du stick gauche", "Empfindlichkeit linker Stick",
+                                "Sensibilità levetta sinistra", "Sensibilidad del stick izquierdo"}},
+    {"Right Stick Sensitivity", {"Sensibilité du stick droit", "Empfindlichkeit rechter Stick",
+                                 "Sensibilità levetta destra", "Sensibilidad del stick derecho"}},
     {"Default", {"Par défaut", "Standard", "Predefinito", "Predeterminado"}},
     {"Reduced", {"Réduite", "Verringert", "Ridotto", "Reducido"}},
     {"Minimal", {"Minimale", "Minimal", "Minimo", "Mínimo"}},
@@ -350,7 +356,7 @@ enum Item {
     kItemRumbleBlur,      // motion blur while the controller rumbles (main/lightmap.c, main/pad.c)
     kItemFreeAim,         // staff aim: the stick moves the cursor, which stays put (no snapback; player.c)
     kItemAimSlowdown,     // staff aim: holding Z moves the cursor slower (player.c)
-    kItemAimSensitivity,  // staff aim cursor speed, 50..200 % (player.c)
+    kItemAimSensitivity,  // staff aim cursor speed, 10..200 % (player.c)
     kItemFastClimb,       // wall and ladder climbing 1.5x faster (player.c)
     kItemWallJump,        // A lets go of a climbing wall (player.c)
     kItemAutoSave,        // save at map loads and skip the pause menu's save prompt (dlls/engine/23, 0)
@@ -368,6 +374,9 @@ enum Item {
     kItemCycleItems,      // L Stick Cycle: the D-Pad steers the C-menu like the C-Stick (always in the cycle)
     kItemHudEdge,         // widescreen HUD: how far the corner elements sit from the edges (fh_hud_aspect.c)
     kItemMinimapOpacity,  // the minimap's opacity, 0..100 % (dlls/engine/49 through sfaMinimapOpacity)
+    kItemHideHud,         // hide the HUD: status bars, buttons, Tricky's icon, minimap (sfaHideHud)
+    kItemLeftStickSens,   // left stick (GameCube main stick) response curve, 10..200 % (sfaSwitchMenuFilterPad)
+    kItemRightStickSens,  // right stick (C-Stick and free camera) curve, 10..200 % (same, sfaFreeCamStick)
     kItemRestart,  // only listed while a changed setting waits for a restart (see tab_items)
     kItemClose,
     kItemCount
@@ -375,16 +384,22 @@ enum Item {
 
 // The pages' rows, in order. kItemClose ends each page and is drawn "Back" there (it returns to the list).
 // The Mods page is built in tab_items (HD Textures, then the code mods' rows).
-constexpr int kGameplayItems[] = {kItemAutoSave, kItemFastClimb, kItemWallJump, kItemFastRun,
-                                  kItemQuickTurn, kItemRumble,    kItemLanguage, kItemClose};
-constexpr int kControlsItems[] = {kItemMapping,        kItemInvertLook,     kItemFreeCamera,
-                                  kItemFreeCamInvertX, kItemFreeCamInvertY, kItemCycleMap,        kItemCycleSpells,
-                                  kItemCycleTricky,    kItemCycleItems,
-                                  kItemSpellPad,       kItemFreeAim,        kItemAimSlowdown,     kItemAimSensitivity,
-                                  kItemCrosshairColor, kItemFreezeCrosshair, kItemClose};
-constexpr int kDisplayItems[] = {kItemFps,       kItemDockedRes,   kItemHudAspect, kItemHudEdge,
-                                 kItemMinimapOpacity, kItemRumbleBlur, kItemClose};
-constexpr int kSystemItems[] = {kItemShaderPack, kItemUpdate, kItemExtraLog, kItemClose};
+constexpr int kGameplayItems[] = {kItemFastClimb, kItemWallJump, kItemFastRun, kItemQuickTurn,
+                                  kItemRumble,    kItemRumbleBlur, kItemClose};
+constexpr int kControlsItems[] = {kItemInvertLook,    kItemSpellPad,       kItemFreeAim,
+                                  kItemAimSlowdown,   kItemAimSensitivity, kItemLeftStickSens,
+                                  kItemRightStickSens, kItemClose};
+constexpr int kDisplayItems[] = {kItemFps, kItemDockedRes, kItemClose};
+// HUD page: everything about what the HUD shows and where (the widescreen HUD, minimap, crosshair).
+constexpr int kHudItems[] = {kItemHudAspect,      kItemHudEdge,         kItemMinimapOpacity, kItemHideHud,
+                             kItemCrosshairColor, kItemFreezeCrosshair, kItemClose};
+// Free Camera page, in this order (not A-Z): the mode first, its inverts, then the L Stick Cycle rows, which are
+// only listed with Free Camera: Always (tab_items).
+constexpr int kFreeCamItems[] = {kItemFreeCamera,  kItemFreeCamInvertX, kItemFreeCamInvertY, kItemCycleMap,
+                                 kItemCycleSpells, kItemCycleTricky,    kItemCycleItems,     kItemClose};
+// System page: Button Mapping sits here with the other set-up rows (Language, Autosave, Shader Pack, Updates, logs).
+constexpr int kSystemItems[] = {kItemLanguage, kItemAutoSave, kItemMapping, kItemShaderPack,
+                                kItemUpdate,   kItemExtraLog, kItemClose};
 constexpr int kDebugItems[] = {kItemProfiler,    kItemThreads, kItemAudio, kItemOverlap,     kItemFrameStep,
                                kItemPacing,      kItemRenderer, kItemGpuClock, kItemCompression, kItemZcull,
                                kItemTexBc1,      kItemTour,    kItemShaderCache, kItemClose};
@@ -394,11 +409,14 @@ constexpr int kTabHome = -1;
 constexpr int kTabGameplay = 0;
 constexpr int kTabControls = 1;
 constexpr int kTabDisplay = 2;
-constexpr int kTabMods = 3;
-constexpr int kTabSystem = 4;
-constexpr int kTabDebug = 5;
-constexpr int kTabCount = 6;
-constexpr const char* kTabNames[kTabCount] = {"Gameplay", "Controls", "Display", "Mods", "System", "Debug"};
+constexpr int kTabHud = 3;
+constexpr int kTabFreeCam = 4;
+constexpr int kTabMods = 5;
+constexpr int kTabSystem = 6;
+constexpr int kTabDebug = 7;
+constexpr int kTabCount = 8;
+constexpr const char* kTabNames[kTabCount] = {"Gameplay", "Controls",  "Display", "HUD",
+                                              "Free Camera", "Mods", "System",  "Debug"};
 // The list's rows are not Items: row id kItemTabBase + page number.
 constexpr int kItemTabBase = 2000;
 bool is_tab_row(int item) { return item >= kItemTabBase; }
@@ -431,7 +449,7 @@ extern "C" void sfaModsSetToggle(int i, int t, int on);
 bool sRumbleBlur = false;
 bool sFreeAim = false;
 bool sAimSlowdown = false;
-int sAimSensitivity = 100;  // percent, 50..200 in steps of 10
+int sAimSensitivity = 100;  // percent, 10..200 in steps of 10
 bool sFastClimb = false;
 bool sWallJump = false;
 bool sAutoSave = false;
@@ -454,6 +472,42 @@ constexpr int kFastRunPercent[kFastRunCount] = {0, 125, 150, 175, 200};
 bool sQuickTurn = true;   // tap L: turn round
 // Minimap Opacity: 0..100 % in steps of 10; 100 is the stock minimap. Scales the box, map, compass, text and icon.
 int sMinimapOpacity = 100;
+// Hide HUD: the always-on HUD is not drawn (health, magic, counters, A/B/Y buttons, Tricky's icon, minimap).
+// What only shows when needed stays: crosshair, C-menu, dialogue, air meter, D-Pad Spells panel, pause menu.
+bool sHideHud = false;
+// Left / Right Stick Sensitivity: a response curve on each stick (10..200 %, steps of 10) before the game reads
+// it. 100 is unchanged. Full tilt always stays full tilt: below 100 small and medium pushes give less (finer walking,
+// aiming and camera nudges), above 100 they give more (full speed sooner). The right stick's covers the C-Stick and
+// the free camera.
+int sLeftStickSens = 100;
+int sRightStickSens = 100;
+
+// The curve's exponent for a sensitivity percent: 10 % -> 3, 50 % -> about 2.1, 100 % -> 1 (linear), 200 % -> 0.5.
+static float stick_curve_exponent(int pct) {
+    return pct <= 100 ? 1.0f + static_cast<float>(100 - pct) / 45.0f : 100.0f / static_cast<float>(pct);
+}
+
+// Applies the curve to one stick (x, y as -1..1): the deflection's length becomes length^k, the direction is kept
+// (a radial curve, so diagonals are not bent towards the axes). Lengths past 1 (square-gate corners) clamp to 1.
+static void apply_stick_curve(float& x, float& y, int pct) {
+    const float len = std::sqrt(x * x + y * y);
+    if (pct == 100 || len <= 0.0f) {
+        return;  // 100 % is the game's own response, untouched
+    }
+    const float clamped = len > 1.0f ? 1.0f : len;
+    const float scale = std::pow(clamped, stick_curve_exponent(pct)) / len;
+    x *= scale;
+    y *= scale;
+}
+
+// The same curve on a GameCube stick pair (s8, -127..127 from Aurora's to_stick), rounded and clamped back.
+static void apply_stick_curve_s8(s8& x, s8& y, int pct) {
+    float fx = static_cast<float>(x) / 127.0f, fy = static_cast<float>(y) / 127.0f;
+    apply_stick_curve(fx, fy, pct);
+    const long ix = std::lround(fx * 127.0f), iy = std::lround(fy * 127.0f);
+    x = static_cast<s8>(ix > 127 ? 127 : ix < -127 ? -127 : ix);
+    y = static_cast<s8>(iy > 127 ? 127 : iy < -127 ? -127 : iy);
+}
 // Free Camera: 0 Off, 1 Press R Stick (the press turns it on / off, B off too), 2 Always (on whenever the normal
 // camera runs; the L Stick press then steps through the L Stick Cycle and the D-Pad steers the C-menu in Items).
 int sFreeCamera = 1;
@@ -518,7 +572,8 @@ const char* const kItemLabels[kItemCount] = {"Show FPS",      "Invert Look",   "
                                       "Free Camera", "D-Pad Spells (Press L Stick)",
                                       "Invert Free Camera X", "Invert Free Camera Y", "L Stick Cycle: Map",
                                       "L Stick Cycle: Spells", "L Stick Cycle: Tricky", "L Stick Cycle: Items",
-                                      "HUD Edge Distance", "Minimap Opacity",
+                                      "HUD Edge Distance", "Minimap Opacity", "Hide HUD",
+                                      "Left Stick Sensitivity", "Right Stick Sensitivity",
                                       "Restart",       "Close"};
 
 // The next letter of a label for A-Z ordering: ASCII upper-cased, and the accented Latin letters of the menu's
@@ -565,25 +620,33 @@ const int* tab_items(int tab, int* count) {
     } else if (tab == kTabDisplay) {
         base = kDisplayItems;
         n = row_count(kDisplayItems);
+    } else if (tab == kTabHud) {
+        base = kHudItems;
+        n = row_count(kHudItems);
+    } else if (tab == kTabFreeCam) {
+        base = kFreeCamItems;
+        n = row_count(kFreeCamItems);
     } else if (tab == kTabSystem) {
         base = kSystemItems;
         n = row_count(kSystemItems);
     }
-    if (tab == kTabGameplay || tab == kTabControls || tab == kTabDisplay || tab == kTabSystem) {
-        // These pages are listed A-Z by the label in the menu's language (the Debug page keeps its own order);
-        // Close / Back stays the last row.
+    if (tab == kTabFreeCam && sFreeCamera != 2) {
+        // the L Stick Cycle rows only matter with Free Camera: Always; the page keeps its own order
+        static int camRows[32];
+        int kept = 0;
+        for (int r = 0; r < n; ++r) {
+            if (base[r] < kItemCycleMap || base[r] > kItemCycleItems) {
+                camRows[kept++] = base[r];
+            }
+        }
+        base = camRows;
+        n = kept;
+    }
+    if (tab == kTabGameplay || tab == kTabControls || tab == kTabDisplay || tab == kTabHud || tab == kTabSystem) {
+        // These pages are listed A-Z by the label in the menu's language (Free Camera and Debug keep their own
+        // order); Close / Back stays the last row.
         static int sorted[32];
         std::memcpy(sorted, base, sizeof(int) * n);
-        if (tab == kTabControls && sFreeCamera != 2) {
-            // the L Stick Cycle rows only matter with Free Camera: Always
-            int kept = 0;
-            for (int r = 0; r < n; ++r) {
-                if (sorted[r] < kItemCycleMap || sorted[r] > kItemCycleItems) {
-                    sorted[kept++] = sorted[r];
-                }
-            }
-            n = kept;
-        }
         std::stable_sort(sorted, sorted + n - 1,
                          [](int x, int y) { return label_before(tr(kItemLabels[x]), tr(kItemLabels[y])); });
         base = sorted;
@@ -1060,7 +1123,7 @@ void load_settings() {
         } else if (std::sscanf(line, "aim_slowdown=%d", &value) == 1) {
             sAimSlowdown = value != 0;
         } else if (std::sscanf(line, "aim_sensitivity=%d", &value) == 1) {
-            sAimSensitivity = value < 50 ? 50 : value > 200 ? 200 : value / 10 * 10;
+            sAimSensitivity = value < 10 ? 10 : value > 200 ? 200 : value / 10 * 10;
         } else if (std::sscanf(line, "fast_climb=%d", &value) == 1) {
             sFastClimb = value != 0;
         } else if (std::sscanf(line, "wall_jump=%d", &value) == 1) {
@@ -1073,6 +1136,12 @@ void load_settings() {
             sFreezeCrosshair = value != 0;
         } else if (std::sscanf(line, "minimap_opacity=%d", &value) == 1) {
             sMinimapOpacity = value < 0 ? 0 : (value > 100 ? 100 : value / 10 * 10);
+        } else if (std::sscanf(line, "hide_hud=%d", &value) == 1) {
+            sHideHud = value != 0;
+        } else if (std::sscanf(line, "left_stick_sensitivity=%d", &value) == 1) {
+            sLeftStickSens = value < 10 ? 10 : value > 200 ? 200 : value / 10 * 10;
+        } else if (std::sscanf(line, "right_stick_sensitivity=%d", &value) == 1) {
+            sRightStickSens = value < 10 ? 10 : value > 200 ? 200 : value / 10 * 10;
         } else if (std::sscanf(line, "fast_run=%d", &value) == 1) {
             sFastRun = value < 0 || value >= kFastRunCount ? 0 : value;
         } else if (std::sscanf(line, "quick_turn=%d", &value) == 1) {
@@ -1176,7 +1245,7 @@ void save_settings() {
                     "hud_aspect=%d\n", fhHudAspectEnabled());
     std::fprintf(f, "# hud_edge: widescreen HUD distance from the screen edges, 0 default, 1 reduced, 2 minimal\n"
                     "hud_edge=%d\n", fhHudEdgeLevel());
-    std::fprintf(f, "# gameplay tweaks, 1 on, 0 off; aim_sensitivity in percent (50..200); crosshair_color 0 default,\n"
+    std::fprintf(f, "# gameplay tweaks, 1 on, 0 off; aim_sensitivity in percent (10..200); crosshair_color 0 default,\n"
                     "# 1 white, 2 red, 3 yellow, 4 green, 5 cyan, 6 blue, 7 pink, 8 black\n"
                     "rumble_blur=%d\nfree_aim=%d\naim_slowdown=%d\naim_sensitivity=%d\nfast_climb=%d\n"
                     "wall_jump=%d\nauto_save=%d\ncrosshair_color=%d\nfreeze_crosshair=%d\n",
@@ -1184,6 +1253,10 @@ void save_settings() {
                  sWallJump ? 1 : 0, sAutoSave ? 1 : 0, sCrosshairColor, sFreezeCrosshair ? 1 : 0);
     std::fprintf(f, "# minimap_opacity: the minimap, 0..100 (percent, steps of 10; 100 stock)\n"
                     "minimap_opacity=%d\n", sMinimapOpacity);
+    std::fprintf(f, "# hide_hud: 1 hides the always-on HUD (status bars, buttons, minimap), 0 shows it\n"
+                    "hide_hud=%d\n", sHideHud ? 1 : 0);
+    std::fprintf(f, "# left_stick_sensitivity / right_stick_sensitivity: percent, 10..200 in steps of 10 (100 unchanged)\n"
+                    "left_stick_sensitivity=%d\nright_stick_sensitivity=%d\n", sLeftStickSens, sRightStickSens);
     std::fprintf(f, "# extra buttons: fast_run (hold L) 0 off, 1 125%%, 2 150%%, 3 175%%, 4 200%%; quick_turn (tap L),\n"
                     "# spell_pad (left stick press) 1 on, 0 off\n"
                     "fast_run=%d\nquick_turn=%d\nspell_pad=%d\n",
@@ -1330,9 +1403,9 @@ void toggle(int item, int direction) {
     } else if (item == kItemAimSlowdown) {
         sAimSlowdown = !sAimSlowdown;
     } else if (item == kItemAimSensitivity) {
-        // 50..200 % in steps of 10; A and Right go up, Left down, wrapping at the ends.
+        // 10..200 % in steps of 10; A and Right go up, Left down, wrapping at the ends.
         sAimSensitivity += direction < 0 ? -10 : 10;
-        sAimSensitivity = sAimSensitivity > 200 ? 50 : sAimSensitivity < 50 ? 200 : sAimSensitivity;
+        sAimSensitivity = sAimSensitivity > 200 ? 10 : sAimSensitivity < 10 ? 200 : sAimSensitivity;
     } else if (item == kItemFastClimb) {
         sFastClimb = !sFastClimb;
     } else if (item == kItemWallJump) {
@@ -1347,6 +1420,13 @@ void toggle(int item, int direction) {
     } else if (item == kItemMinimapOpacity) {
         // 0% -> 10% ... -> 100% -> 0% (A and Right forward, Left back)
         sMinimapOpacity = (sMinimapOpacity + (direction < 0 ? 100 : 10)) % 110;
+    } else if (item == kItemHideHud) {
+        sHideHud = !sHideHud;
+    } else if (item == kItemLeftStickSens || item == kItemRightStickSens) {
+        // 10..200 % in steps of 10; A and Right go up, Left down, wrapping at the ends.
+        int& sens = item == kItemLeftStickSens ? sLeftStickSens : sRightStickSens;
+        sens += direction < 0 ? -10 : 10;
+        sens = sens > 200 ? 10 : sens < 10 ? 200 : sens;
     } else if (item == kItemFastRun) {
         // Steps through kFastRunPercent (A and Right forward, Left back), wrapping at the ends.
         sFastRun = (sFastRun + (direction < 0 ? kFastRunCount - 1 : 1)) % kFastRunCount;
@@ -2336,7 +2416,7 @@ void draw_menu() {
                                      sFreezeCrosshair, false, sQuickTurn, false, sSpellPad,
                                      sFreeCamInvertX, sFreeCamInvertY, sCycleMap, sCycleSpells, sCycleTricky, true,
                                      false,
-                                     false, false, false};
+                                     false, sHideHud, false, false, false, false};
     // Reserve the tallest shown page's height (the list and the fixed pages; the Mods page only while it is
     // open, as it can be long) plus a Restart row, so moving between pages or a Restart row appearing does
     // not resize the panel. Worked out first: tab_items reuses one buffer for the list and the Mods page.
@@ -2471,6 +2551,8 @@ void draw_menu() {
             std::snprintf(v, vs, "%s", T("Required"));
         } else if (i == kItemMinimapOpacity) {
             std::snprintf(v, vs, "< %d%% >", sMinimapOpacity);
+        } else if (i == kItemLeftStickSens || i == kItemRightStickSens) {
+            std::snprintf(v, vs, "< %d%% >", i == kItemLeftStickSens ? sLeftStickSens : sRightStickSens);
         } else {
             std::snprintf(v, vs, "%s", T(values[i] ? "On" : "Off"));
         }
@@ -2682,8 +2764,10 @@ extern "C" int sfaQuickTurnTake(void) {
 }
 // Free camera: 1 while on, with the right stick (-1..1, down positive) in x / y. Camera DLL 66.
 extern "C" int sfaFreeCamStick(float* x, float* y) {
+    // Right Stick Sensitivity's curve applies to the free camera too (full tilt still turns at full speed)
     *x = sFreeCamX;
     *y = sFreeCamY;
+    apply_stick_curve(*x, *y, sRightStickSens);
     return sFreeCamOn ? 1 : 0;
 }
 // Called by the normal follow camera (DLL 66) every update: the free camera is only offered while it runs.
@@ -2692,6 +2776,8 @@ extern "C" void sfaFreeCamTick(void) { sNormalCamFrame = sFrameNo; }
 extern "C" int sfaSpellPadOpen(void) { return sSpellOpen ? 1 : 0; }
 // Minimap Opacity in percent (0..100), read by Minimap_update (dlls/engine/49) every frame.
 extern "C" int sfaMinimapOpacity(void) { return sMinimapOpacity; }
+// Hide HUD, read by GameUI_hudDraw / hudDrawButtons (dlls/engine/0) and the minimap call (gameloop_main.c).
+extern "C" int sfaHideHud(void) { return sHideHud ? 1 : 0; }
 // What the game draws round the minimap's D-Pad icon while D-Pad Spells is open (dlls/engine/49
 // sfaMinimapDrawSpellPad, in the game's own HUD font): each direction's (Up, Right, Down, Left) translated short
 // name or NULL, the direction whose spell is on Y (-1 none), the directions to draw grey (bit d: Tricky commands
@@ -2743,10 +2829,13 @@ extern "C" void sfaSwitchMenuFilterPad(void* status) {
             pads[0].button |= PAD_BUTTON_A;
         }
     }
-    sLastStatus = pads[0];
+    sLastStatus = pads[0];  // raw values for the mapping page's tester, before the stick sensitivity
     if (!sOpen && sOffer == 0) {
         // Extra buttons (update_play_buttons): buttons a mode uses do not also reach the game
         if (pads[0].err == PAD_ERR_NONE) {
+            // Left / Right Stick Sensitivity: the response curve on each stick (full tilt kept)
+            apply_stick_curve_s8(pads[0].stickX, pads[0].stickY, sLeftStickSens);
+            apply_stick_curve_s8(pads[0].substickX, pads[0].substickY, sRightStickSens);
             pads[0].button &= static_cast<u16>(~sStripBits);
             if (sStripStick) {
                 pads[0].substickX = 0;

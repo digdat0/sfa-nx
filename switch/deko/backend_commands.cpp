@@ -289,6 +289,25 @@ void gpu_operation_image_copy(const Tex &source, const Tex &destination,
   copy_label(gpuImageCopy.source, source.label.c_str());
   copy_label(gpuImageCopy.destination, destination.label.c_str());
 }
+// SFA-NX (2026-12-02): map 7's 2348-0006 came during a burst of HD texture uploads, and the breadcrumbs
+// named only the copy sizes. This fills the operation's copy record for an upload: the staging address
+// and size, and the destination texture (label, size, mip count, format, image address and bytes), so
+// the [gpu-breadcrumb-copy] lines name the textures around a hang.
+void gpu_operation_buffer_upload(const Tex &destination, uint32_t mip, const WGPUOrigin3D &origin,
+                                 uint64_t srcAddress, uint64_t srcBytes) {
+  gpuImageCopy.serial = gpuOperationSerial;
+  gpuImageCopy.srcAddress = srcAddress;
+  gpuImageCopy.dstAddress = destination.valid ? dkImageGetGpuAddr(&destination.image) : 0;
+  gpuImageCopy.srcSize = uint32_t(srcBytes); gpuImageCopy.dstSize = destination.mem.size;
+  gpuImageCopy.srcFormat = 0; gpuImageCopy.dstFormat = unsigned(destination.wformat);
+  gpuImageCopy.srcMip = 0; gpuImageCopy.dstMip = mip;
+  gpuImageCopy.srcOrigin[0] = gpuImageCopy.srcOrigin[1] = gpuImageCopy.srcOrigin[2] = 0;
+  gpuImageCopy.dstOrigin[0] = origin.x; gpuImageCopy.dstOrigin[1] = origin.y; gpuImageCopy.dstOrigin[2] = origin.z;
+  copy_label(gpuImageCopy.source, "upload buffer");
+  // "label WxH mN": the texture's level-0 size and mip count after its label.
+  std::snprintf(gpuImageCopy.destination, sizeof(gpuImageCopy.destination), "%.60s %ux%u m%u",
+                destination.label.c_str(), destination.width, destination.height, destination.mips);
+}
 #ifdef COS_DK_GPU_FLUSHES
 void gpu_operation_queue_submitted() {
   // Submit the short tail too: a caller can enqueue fewer than the limit and
@@ -907,6 +926,17 @@ bool draw_copy(const DkImageView &sv, const DkImageView &dv, uint32_t w, uint32_
   swdk::image_slot_free(slot);
   return true;
 }
+// SFA-NX: whether an upload may copy into this texture level: the texture is known, has image memory
+// (valid) and the level exists. Refusals are logged (the first 16), since each one hides a texture.
+bool upload_target_ok(const Tex *t, uint32_t mip, const char *what) {
+  if (t && t->valid && mip < t->mips) return true;
+  static int logged = 0;
+  if (logged++ < 16)
+    swdk::dklog("%s skipped: %s (%s, level %u of %u)", what,
+                !t ? "unknown texture" : !t->valid ? "texture has no image memory" : "level out of range",
+                t ? t->label.c_str() : "?", mip, t ? t->mips : 0u);
+  return false;
+}
 } // namespace kd
 extern "C" {
 void __wrap_wgpuCommandEncoderCopyTextureToTexture(WGPUCommandEncoder e,
@@ -964,6 +994,13 @@ void __wrap_wgpuCommandEncoderCopyBufferToTexture(WGPUCommandEncoder e,
     kd::barrier();
     auto *dt = kd::find_texture(t.Get());
     kd::GpuCheckpoint checkpoint("buffer to image", n.width, n.height, n.depthOrArrayLayers);
+    // SFA-NX: a texture without image memory (a format deko3d lacks, or an unknown handle) has no
+    // DkImage to copy into: its view would point the copy engine at a zero GPU address, a page fault
+    // that kills the channel (2348-0006). Skip the copy; the texture draws as empty either way.
+    if (!kd::upload_target_ok(dt, d.mipLevel, "buffer to image")) {
+      checkpoint.finish(true);
+      return;
+    }
     auto dv = kd::level_view(dt, d.mipLevel);
     uint32_t row = layout.bytesPerRow == WGPU_COPY_STRIDE_UNDEFINED
                        ? ((n.width + dt->blockW - 1) / dt->blockW) * dt->blockBytes
@@ -972,6 +1009,10 @@ void __wrap_wgpuCommandEncoderCopyBufferToTexture(WGPUCommandEncoder e,
                         ? (n.height + dt->blockH - 1) / dt->blockH
                         : layout.rowsPerImage;
     DkCopyBuf b{s->mem.gpu + layout.offset, row, row * rows};
+#if defined(COS_DK_GPU_CHECKPOINTS) || defined(COS_DK_GPU_FLUSHES)
+    // The breadcrumb names this upload's texture (see gpu_operation_buffer_upload).
+    kd::gpu_operation_buffer_upload(*dt, d.mipLevel, d.origin, b.addr, uint64_t(row) * rows);
+#endif
     DkImageRect r{d.origin.x, d.origin.y, d.origin.z, n.width, n.height, n.depthOrArrayLayers};
     dkCmdBufCopyBufferToImage(swdk::R.cmd, &b, &dv, &r, 0);
     kd::barrier();
@@ -1054,6 +1095,11 @@ void __wrap_wgpuQueueWriteTexture(WGPUQueue q, const WGPUTexelCopyTextureInfo *d
   kd::barrier();
   auto *t = kd::find_texture(dst->texture);
   kd::GpuCheckpoint checkpoint("texture upload", size->width, size->height, size->depthOrArrayLayers);
+  // SFA-NX: as in CopyBufferToTexture, never copy into a texture that has no image memory.
+  if (!kd::upload_target_ok(t, dst->mipLevel, "texture upload")) {
+    checkpoint.finish(true);
+    return;
+  }
   auto v = kd::level_view(t, dst->mipLevel);
   uint32_t row = ((size->width + t->blockW - 1) / t->blockW) * t->blockBytes,
            rows = (size->height + t->blockH - 1) / t->blockH, pitch = (row + 255) & ~255u;
@@ -1066,6 +1112,11 @@ void __wrap_wgpuQueueWriteTexture(WGPUQueue q, const WGPUTexelCopyTextureInfo *d
       memcpy(temp->mem.cpu + (z * rows + y) * pitch,
              static_cast<const uint8_t *>(data) + layout->offset + (z * inRows + y) * inPitch, row);
   DkCopyBuf b{temp->mem.gpu, pitch, pitch * rows};
+#if defined(COS_DK_GPU_CHECKPOINTS) || defined(COS_DK_GPU_FLUSHES)
+  // The breadcrumb names this upload's texture (see gpu_operation_buffer_upload).
+  kd::gpu_operation_buffer_upload(*t, dst->mipLevel, dst->origin, b.addr,
+                                  uint64_t(pitch) * rows * size->depthOrArrayLayers);
+#endif
   DkImageRect r{dst->origin.x, dst->origin.y, dst->origin.z,
                 size->width,   size->height,  size->depthOrArrayLayers};
   dkCmdBufCopyBufferToImage(swdk::R.cmd, &b, &v, &r, 0);

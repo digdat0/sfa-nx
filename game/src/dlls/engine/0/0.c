@@ -99,6 +99,9 @@
 int sfaTweakAutoSave(void); // SFA-NX Autosave (switch/src/switch_menu.cpp, Gameplay page): no save prompt
 unsigned sfaTweakCrosshairColor(void); // SFA-NX Crosshair Colour (switch_menu.cpp): 0x01RRGGBB, 0 the original
 void sfaDrawTextureSetTint(u32 rgb);   // track/intersect_render.c: solid colour for drawTexture, 0 off
+int sfaHideHud(void);                  // SFA-NX Hide HUD (switch_menu.cpp, Display page): 1 skips the always-on HUD
+#else
+#define sfaHideHud() 0
 #endif
 typedef struct HudTrickyInterface
 {
@@ -3344,7 +3347,8 @@ void hudDrawButtons(int cMenuArg0, int cMenuArg1, int cMenuArg2)
         gHudYButtonItemTextureCache = yButtonItemTextureId;
         hudYButtonItemIconTexture = textureLoadAsset(yButtonItemTextureId);
     }
-    if (gHudStatusAlpha != zero)
+    // SFA-NX Hide HUD: skip the A/B/Y button panel
+    if (gHudStatusAlpha != zero && !sfaHideHud())
     {
         drawTexture(((CMenuHud*)base)->hudTextures[0], 519.0f, 30.0f, gHudStatusAlpha, 0x100);
         drawTexture(((CMenuHud*)base)->hudTextures[1], 561.0f, 41.0f, gHudStatusAlpha, 0x100);
@@ -4200,7 +4204,7 @@ void drawTrickyHudOverlay(int obj, int unused1, int unused2)
     fhHudPop();
     if ((*gCameraInterface)->getMode() != CAMERA_MODE_VIEWFINDER_RESOURCE_ID &&
         (player->objectFlags & CMENU_OBJFLAG_PARENT_SLACK) == 0 && pauseMenuState == 0 &&
-        tricky != NULL && getHudHiddenFrameCount() == 0)
+        tricky != NULL && getHudHiddenFrameCount() == 0 && !sfaHideHud()) // SFA-NX Hide HUD: no Tricky icon
     {
         HUD_TRICKY_INTERFACE(tricky)->getCurrentCommandType(tricky, &iconIndex);
         if (gTrickyHudCachedIconTexture != 0)
@@ -8529,9 +8533,13 @@ void GameUI_hudDraw(int a, int b, int c)
                 fhHudPop();
             }
             // SFA-NX: health, magic and Tricky's energy are the top-left panel (the counters switch to the right inside)
-            fhHudPush(FH_HUD_LEFT | FH_HUD_TOP);
-            hudDrawStatusBarsAndCounters(a, b, c);
-            fhHudPop();
+            // SFA-NX Hide HUD: not drawn while the menu's Hide HUD is on
+            if (!sfaHideHud())
+            {
+                fhHudPush(FH_HUD_LEFT | FH_HUD_TOP);
+                hudDrawStatusBarsAndCounters(a, b, c);
+                fhHudPop();
+            }
         }
         GXSetScissor(0, 0, 0x280, 0x1e0);
         if (player != 0)

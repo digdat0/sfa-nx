@@ -7,6 +7,10 @@ extern "C" {
 #include <switch/nvidia/gpu_channel.h>
 }
 #include <cstdio>
+extern "C" {
+#include <switch/arm/counter.h>
+#include <switch/nvidia/fence.h>
+}
 
 extern "C" Result __real_nvGpuChannelAppendEntry(NvGpuChannel*, iova_t, size_t, u32, u32);
 extern "C" Result __real_nvGpuChannelKickoff(NvGpuChannel*);
@@ -44,6 +48,30 @@ void report_failure(const char* operation, NvGpuChannel* channel, Result result,
     std::fflush(stderr);
     kartpad_log_flush_sync();
 }
+
+// SFA-NX (2026-12-02): on hardware the error info ioctl above fails (2348-0019) and the release deko3d
+// prints nothing in checkError, so map 7's 2348-0006 logs never said why the channel died. These lines
+// do: how long the refused kickoff waited in the driver, whether the GPU finished the last kickoff the
+// driver accepted (its fence; "yes" means the GPU was idle, not stuck), and the channel's error
+// notification, whose info32 is the nvgpu error (8 idle timeout, 31 MMU fault, 32 PBDMA error, 13/24/25
+// graphics errors; NvNotificationType in libnx). Reading the notification may clear it, in which case
+// deko3d reports "kickoff failed, but no error was reported": the game stops with 2359 either way.
+void report_kickoff_details(NvGpuChannel* channel, u64 kickoffNs) {
+    NvFence last = channel->fence;  // libnx updates it only on a successful kickoff
+    const Result fenceResult = nvFenceWait(&last, 0);
+    std::fprintf(stderr,
+        "[gpu-submit] refused kickoff took %.1f ms; last accepted kickoff (syncpoint %u value %u) %s\n",
+        double(kickoffNs) / 1e6, last.id, last.value,
+        R_SUCCEEDED(fenceResult) ? "finished (GPU idle)" : "not finished (GPU busy or stuck)");
+    NvNotification notification{};
+    const Result notifyResult = nvGpuChannelGetErrorNotification(channel, &notification);
+    std::fprintf(stderr,
+        "[gpu-submit] error notification rc=0x%08x status=0x%04x info32=%u info16=0x%04x timestamp=%llu\n",
+        notifyResult, unsigned(notification.status), notification.info32, unsigned(notification.info16),
+        static_cast<unsigned long long>(notification.timestamp));
+    std::fflush(stderr);
+    kartpad_log_flush_sync();
+}
 }  // namespace
 
 namespace {
@@ -72,7 +100,12 @@ extern "C" Result __wrap_nvGpuChannelAppendEntry(NvGpuChannel* channel, iova_t a
 
 extern "C" Result __wrap_nvGpuChannelKickoff(NvGpuChannel* channel) {
     if (channel->num_entries > g_maxKickoffEntries) g_maxKickoffEntries = channel->num_entries;
+    const u64 start = armGetSystemTick();  // times the driver call for report_kickoff_details
     const Result result = __real_nvGpuChannelKickoff(channel);
-    if (R_FAILED(result)) report_failure("kickoff", channel, result);
+    if (R_FAILED(result)) {
+        const u64 kickoffNs = armTicksToNs(armGetSystemTick() - start);
+        report_failure("kickoff", channel, result);
+        report_kickoff_details(channel, kickoffNs);
+    }
     return result;
 }

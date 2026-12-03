@@ -20,6 +20,12 @@ diff --git a/src/joystick/switch/SDL_sysjoystick.c b/src/joystick/switch/SDL_sys
 +} SWITCH_RumbleSlot;
 +static SWITCH_RumbleSlot g_rumble[SWITCH_MAX_PLAYERS];
 +
++// Slot 0 reads two controllers as one: the console in handheld mode (Joy-Cons attached) and controller 1
++// (a Pro Controller or Joy-Cons used wirelessly). padGetStyleSet ORs both, so rumble used to pick the
++// console whenever the Joy-Cons were attached, even while the player held a Pro Controller (GitHub #4).
++// This remembers which of the two gave input last; with no input yet, controller 1 wins when connected.
++static bool g_slot0_handheld_last = false;
++
 +// Hint the app sets to "0" to silence rumble (SFA-NX's minus menu, switch_menu.cpp). Unset or "1" = on.
 +#define SWITCH_HINT_RUMBLE "SDL_SWITCH_RUMBLE"
 +
@@ -45,9 +51,15 @@ diff --git a/src/joystick/switch/SDL_sysjoystick.c b/src/joystick/switch/SDL_sys
  
 +// The controller style a slot's pad shows now, as the single tag hidInitializeVibrationDevices wants
 +// (0: none or a GameCube pad, no HD rumble).
-+static u32 SWITCH_RumbleStyle(PadState *pad, int *count)
++static u32 SWITCH_RumbleStyle(int slot, PadState *pad, int *count)
 +{
-+    const u32 styles = padGetStyleSet(pad);
++    u32 styles = padGetStyleSet(pad);
++    if (slot == 0) {
++        // Each half's own style set (the merged one would always prefer the console).
++        const u32 controller1 = hidGetNpadStyleSet(HidNpadIdType_No1);
++        const u32 console = hidGetNpadStyleSet(HidNpadIdType_Handheld) & HidNpadStyleTag_NpadHandheld;
++        styles = (console && (g_slot0_handheld_last || !controller1)) ? console : controller1;
++    }
 +    static const u32 two_motors[] = { HidNpadStyleTag_NpadHandheld, HidNpadStyleTag_NpadFullKey,
 +                                      HidNpadStyleTag_NpadJoyDual };
 +    for (int i = 0; i < (int)SDL_arraysize(two_motors); ++i) {
@@ -77,7 +89,7 @@ diff --git a/src/joystick/switch/SDL_sysjoystick.c b/src/joystick/switch/SDL_sys
 +    SWITCH_RumbleSlot *r = &g_rumble[slot];
 +
 +    int count = 0;
-+    const u32 style = SWITCH_RumbleStyle(pad, &count);
++    const u32 style = SWITCH_RumbleStyle(slot, pad, &count);
 +    if (style == 0) {
 +        return SDL_Unsupported();
 +    }
@@ -112,3 +124,27 @@ diff --git a/src/joystick/switch/SDL_sysjoystick.c b/src/joystick/switch/SDL_sys
  }
  
  static bool SWITCH_JoystickRumbleTriggers(SDL_Joystick *joystick, Uint16 left_rumble, Uint16 right_rumble)
+@@ -245,6 +374,24 @@ static void SWITCH_JoystickUpdate(SDL_Joystick *joystick)
+     if (!padIsConnected(pad)) {
+         return;
+     }
+ 
+     u64 held = padGetButtons(pad);
++    // Slot 0 (SFA-NX rumble): note whether this input came from the console or controller 1, so rumble
++    // goes to the controller in the player's hands (g_slot0_handheld_last).
++    if (slot == 0 && padIsHandheld(pad) && padIsNpadActive(pad, HidNpadIdType_No1)) {
++        HidNpadHandheldState console;
++        if (hidGetNpadStatesHandheld(HidNpadIdType_Handheld, &console, 1) != 0) {
++            const bool console_input = console.buttons != 0 ||
++                                       SDL_abs(console.analog_stick_l.x) > 8000 || SDL_abs(console.analog_stick_l.y) > 8000 ||
++                                       SDL_abs(console.analog_stick_r.x) > 8000 || SDL_abs(console.analog_stick_r.y) > 8000;
++            if (console_input) {
++                g_slot0_handheld_last = true;
++            } else if (held != 0) {
++                g_slot0_handheld_last = false; // the buttons held came from controller 1
++            }
++        }
++    } else if (slot == 0) {
++        g_slot0_handheld_last = padIsHandheld(pad); // only one half connected: that one
++    }
+     // A single Joy-Con held sideways exposes SL/SR as its only shoulder buttons.

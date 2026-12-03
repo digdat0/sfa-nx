@@ -693,9 +693,14 @@ static void gameUpdate(void)
             // SFA-NX D-Pad Spells (switch/src/switch_menu.cpp): its panel takes the minimap's corner while open
             extern int sfaSpellPadOpen(void);
             extern void sfaMinimapDrawSpellPad(void);
+            extern int sfaHideHud(void);
             if (!sfaSpellPadOpen())
             {
-                gMinimapInterface->vtable->update();
+                // SFA-NX Hide HUD: no minimap (the D-Pad Spells panel below still shows while open)
+                if (!sfaHideHud())
+                {
+                    gMinimapInterface->vtable->update();
+                }
             }
             else
             {
