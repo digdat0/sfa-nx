@@ -9,7 +9,6 @@
 //     log.txt             runtime log of the last 10 runs, each starting with a "===== SFA-NX run" line
 //     profile-NNN.txt     profiler reports (Debug tab), the newest 10 kept
 //     deko-fail-*         shaders the GPU backend could not compile
-//     crash_reports/      copies of the newest Atmosphere crash reports (copied at the next start)
 //   config/               port settings: switch_menu.ini (- menu), perf.cfg (tuning knobs), uber.tripped
 //   user/                 Foxhollow's saves and settings
 //   cache/                shader and pipeline caches, SQLite temp files, the updater's download
@@ -391,58 +390,6 @@ bool redirect_stdio() {
     return true;
 }
 
-// Atmosphere writes crash reports to sdmc:/atmosphere/crash_reports/<timestamp>_<program id>.log (CPU
-// crashes) and fatal_reports/ (aborts and GPU timeouts such as 2348-0006). The newest kKeep of each are
-// copied into logs/ so the logs folder holds everything needed for a bug report. File names start with a
-// timestamp, so sorting them by name sorts them by time. Reports already copied are skipped.
-void copy_reports(const char* kSrc, const char* kDst) {
-    constexpr int kKeep = 3;
-    std::vector<std::string> names;
-    if (DIR* d = opendir(kSrc)) {
-        while (dirent* e = readdir(d)) {
-            const char* dot = std::strrchr(e->d_name, '.');
-            if (dot != nullptr && strcasecmp(dot, ".log") == 0) {
-                names.emplace_back(e->d_name);
-            }
-        }
-        closedir(d);
-    }
-    std::sort(names.begin(), names.end());
-    if (names.size() > kKeep) {
-        names.erase(names.begin(), names.end() - kKeep);
-    }
-    if (names.empty()) {
-        return;
-    }
-    mkdir(kDst, 0777);
-    for (const std::string& name : names) {
-        const std::string dst = std::string(kDst) + "/" + name;
-        struct stat st;
-        if (stat(dst.c_str(), &st) == 0) {
-            continue;
-        }
-        FILE* in = std::fopen((std::string(kSrc) + "/" + name).c_str(), "rb");
-        FILE* out = in != nullptr ? std::fopen(dst.c_str(), "wb") : nullptr;
-        char buf[16384];
-        size_t n;
-        while (out != nullptr && (n = std::fread(buf, 1, sizeof(buf), in)) > 0) {
-            std::fwrite(buf, 1, n, out);
-        }
-        if (out != nullptr) {
-            std::fclose(out);
-        }
-        if (in != nullptr) {
-            std::fclose(in);
-        }
-    }
-}
-
-// Copies the newest crash and fatal reports into logs/ (see copy_reports).
-void copy_crash_reports() {
-    copy_reports("sdmc:/atmosphere/crash_reports", LOG_DIR "/crash_reports");
-    copy_reports("sdmc:/atmosphere/fatal_reports", LOG_DIR "/fatal_reports");
-}
-
 // Text-console message for problems found before the game takes the screen (wrong launch mode, no disc,
 // no log file). Shows the message and the build stamp, waits for + and returns the exit code for main.
 int fail_screen(const char* fmt, ...) {
@@ -531,7 +478,6 @@ extern "C" int main(int argc, char** argv) {
         std::printf("[sfa-nx] extra logging off\n");
     }
     // Foxhollow reads these to find its folders; setenv's last argument 0 keeps a value set elsewhere.
-    copy_crash_reports();
 
     mkdir(SFA_DIR "/user", 0777);
     mkdir(SFA_DIR "/cache", 0777);

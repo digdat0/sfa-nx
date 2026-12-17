@@ -12,6 +12,9 @@
 #include "main/camera_interface.h"
 #ifdef __SWITCH__
 int sfaSwitchInvertLook(void);
+// SFA-NX aim tweaks (switch/src/switch_menu.cpp, Controls page), shared with the staff aim in player.c.
+int sfaTweakFreeAim(void);
+float sfaTweakAimSensitivity(void);
 #endif
 #include "main/debug.h"
 #include "main/dll/CAM/dll_0001_camcontrol.h"
@@ -168,6 +171,10 @@ void firstPersonDoControls(CameraObject* camera) {
     t = (60.0f - camera->fov) / 50.0f;
     zoom = (t < 0.0f) ? 0.0f : ((t > 1.0f) ? 1.0f : t);
     spin = stickX * (6.0f - 4.0f * zoom);
+#ifdef __SWITCH__
+    // SFA-NX: Aim Sensitivity scales the turn speed (and the tilt below).
+    spin *= sfaTweakAimSensitivity();
+#endif
     spin = interpolate(spin - gCameraModeViewfinderState->yawSpeed, 0.12f, timeDelta);
     gCameraModeViewfinderState->yawSpeed = gCameraModeViewfinderState->yawSpeed + spin;
     if ((gCameraModeViewfinderState->yawSpeed > -5.0f) && (gCameraModeViewfinderState->yawSpeed < 5.0f)) {
@@ -175,6 +182,26 @@ void firstPersonDoControls(CameraObject* camera) {
     }
     spinI = (int)(15360.0f * ((f32)stickY / 120.0f));
     camera->anim.rotX = gCameraModeViewfinderState->yawSpeed * timeDelta + (f32)camera->anim.rotX;
+#ifdef __SWITCH__
+    if (sfaTweakFreeAim()) {
+        // SFA-NX Free Aim: the stick tilts the view at the turn's speed (same zoom scaling) and the tilt stays
+        // where it was left; the original eases toward the stick's position, so it springs back to level.
+        // The 0x3c00 clamp below still applies.
+        spin = (f32)stickY * (6.0f - 4.0f * zoom) * sfaTweakAimSensitivity() * timeDelta;
+    } else {
+        spinI = spinI - (camera->anim.rotY & 0xffffU);
+        pitchDelta = spinI;
+        if (pitchDelta > 0x8000) {
+            pitchDelta = pitchDelta - 0xffff;
+        }
+        if (pitchDelta < -0x8000) {
+            pitchDelta = pitchDelta + 0xffff;
+        }
+        // Aim Sensitivity scales the easing rate (capped at 1: reach the target in one frame).
+        t = sfaTweakAimSensitivity() / (32.0f * zoom + 16.0f);
+        spin = interpolate((f32)pitchDelta, t > 1.0f ? 1.0f : t, timeDelta);
+    }
+#else
     spinI = spinI - (camera->anim.rotY & 0xffffU);
     pitchDelta = spinI;
     if (pitchDelta > 0x8000) {
@@ -184,6 +211,7 @@ void firstPersonDoControls(CameraObject* camera) {
         pitchDelta = pitchDelta + 0xffff;
     }
     spin = interpolate((f32)pitchDelta, 1.0f / (32.0f * zoom + 16.0f), timeDelta);
+#endif
     camera->anim.rotY = camera->anim.rotY + spin;
     if (camera->anim.rotY > 0x3c00) {
         camera->anim.rotY = 0x3c00;

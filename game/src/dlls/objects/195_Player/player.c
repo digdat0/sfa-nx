@@ -6021,6 +6021,18 @@ int playerState1B(GameObject* obj, PlayerState* state, f32 fv) {
     return 0;
 }
 
+#ifdef __SWITCH__
+// SFA-NX: the gun rides' aim speed (playerStateOnCloudRunner): Aim Sensitivity, cut by Aim Slowdown while Z
+// (R by default) is held, as for the staff aim.
+static f32 sfaRideAimSpeed(PlayerState* inner) {
+    f32 speed = sfaTweakAimSensitivity();
+    if (sfaTweakAimSlowdown() && (inner->buttonsHeld & PAD_TRIGGER_Z) != 0) {
+        speed *= SFA_AIM_SLOWDOWN;
+    }
+    return speed;
+}
+#endif
+
 int playerStateOnCloudRunner(GameObject* obj, PlayerState* state) {
     PlayerState* inner = obj->extra;
     GameObject* sub;
@@ -6067,7 +6079,13 @@ int playerStateOnCloudRunner(GameObject* obj, PlayerState* state) {
     if (inner->actionCooldown < 0.0f) {
         inner->actionCooldown = 0.0f;
     }
+#ifdef __SWITCH__
+    // SFA-NX: holding A keeps firing (the Dragon Rock EarthWalker and CloudRunner gun rides), no tapping
+    // needed. The shots still come no faster than the 5-frame cooldown below, the most tapping could give.
+    if (((inner->buttonsJustPressed | inner->buttonsHeld) & PAD_BUTTON_A) != 0) {
+#else
     if ((inner->buttonsJustPressed & PAD_BUTTON_A) != 0) {
+#endif
         if (inner->actionCooldown <= 0.0f) {
             buttonDisable(0, PAD_BUTTON_A);
             playerFireCloudRunnerProjectile(obj, state, inner->aimInputZ, 0.0f);
@@ -6077,9 +6095,16 @@ int playerStateOnCloudRunner(GameObject* obj, PlayerState* state) {
     {
         f32 c;
         GameObject* hit;
+#ifdef __SWITCH__
+        // SFA-NX: the - menu's Invert Look flips the gun's up / down aim on these rides as well.
+        f32 aimStickZ = sfaSwitchInvertLook() ? -state->baddie.moveInputZ : state->baddie.moveInputZ;
+        c = (aimStickZ / 56.0f) < -1.5f ? -1.5f : (aimStickZ / 56.0f) > 1.5f ? 1.5f : aimStickZ / 56.0f;
+        aimStickZ = c;  // the stick's part of the target, before the ride's offset below (Free Aim uses it)
+#else
         c = (state->baddie.moveInputZ / 56.0f) < -1.5f  ? -1.5f
             : (state->baddie.moveInputZ / 56.0f) > 1.5f ? 1.5f
                                                         : state->baddie.moveInputZ / 56.0f;
+#endif
         hit = inner->focusObject;
         if (hit != NULL && hit->anim.romDefNo == 0x484) {
             c = c + lbl_803DC6E0;
@@ -6087,13 +6112,40 @@ int playerStateOnCloudRunner(GameObject* obj, PlayerState* state) {
         if (hit == NULL) {
             c = c + lbl_803DC6E4;
         }
+#ifdef __SWITCH__
+        if (sfaTweakFreeAim()) {
+            // SFA-NX Free Aim (as for the staff aim): the stick moves the aim at SFA_FREE_AIM_RATE and it stays
+            // where it was left. The range stays the original's: the stick's -1.5..1.5 plus this ride's offset.
+            f32 bias = c - aimStickZ;
+            f32 stick = aimStickZ < -1.0f ? -1.0f : aimStickZ > 1.0f ? 1.0f : aimStickZ;
+            f32 z = inner->aimInputZ + stick * SFA_FREE_AIM_RATE * sfaRideAimSpeed(inner) * timeDelta;
+            inner->aimInputZ = z < bias - 1.5f ? bias - 1.5f : z > bias + 1.5f ? bias + 1.5f : z;
+        } else {
+            // SFA-NX Aim Sensitivity scales the easing rate toward the stick's position (capped at 1).
+            f32 rate = lbl_803DC6D4 * sfaRideAimSpeed(inner);
+            inner->aimInputZ += interpolate(c - inner->aimInputZ, rate > 1.0f ? 1.0f : rate, timeDelta);
+        }
+#else
         inner->aimInputZ += interpolate(c - inner->aimInputZ, lbl_803DC6D4, timeDelta);
+#endif
     }
     {
         f32 x = state->baddie.moveInputX / 56.0f;
         f32 c;
         c = (x < -1.0f) ? -1.0f : ((x > 1.0f) ? 1.0f : x);
+#ifdef __SWITCH__
+        if (sfaTweakFreeAim()) {
+            // SFA-NX Free Aim: the stick moves the aim left / right and it stays there (-1..1, as the original).
+            f32 xa = inner->aimInputX + c * SFA_FREE_AIM_RATE * sfaRideAimSpeed(inner) * timeDelta;
+            inner->aimInputX = xa < -1.0f ? -1.0f : xa > 1.0f ? 1.0f : xa;
+        } else {
+            // SFA-NX Aim Sensitivity scales the easing rate toward the stick's position (capped at 1).
+            f32 rate = lbl_803DC6D8 * sfaRideAimSpeed(inner);
+            inner->aimInputX += interpolate(c - inner->aimInputX, rate > 1.0f ? 1.0f : rate, timeDelta);
+        }
+#else
         inner->aimInputX += interpolate(c - inner->aimInputX, lbl_803DC6D8, timeDelta);
+#endif
     }
     {
         f32 d = inner->aimInputX;
@@ -6108,6 +6160,12 @@ int playerStateOnCloudRunner(GameObject* obj, PlayerState* state) {
                 d = 0.0f;
             }
         }
+#ifdef __SWITCH__
+        // SFA-NX Free Aim: turn only while the stick still pushes toward that side (as the staff aim).
+        if (sfaTweakFreeAim() && d * state->baddie.moveInputX <= 0.0f) {
+            d = 0.0f;
+        }
+#endif
         {
             f32 p = -1000.0f * d;
             inner->targetYaw = (s16)(p * lbl_803DC6DC + (f32)inner->targetYaw);

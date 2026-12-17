@@ -240,7 +240,11 @@ int read(sqlite3_file* base, void* buffer, int amount, sqlite3_int64 offset) {
         available < static_cast<u64>(amount) ? available : static_cast<u64>(amount);
     u64 count = 0;
     Result rc = 0;
-    while (count < requested) {
+    // A large read (pipeline_cache.cpp load_player_recipes reads the whole database at once) goes straight
+    // to the card in one call instead of 32 KiB block by block; cached blocks stay as they are.
+    if (requested >= 8 * BlockSize)
+        rc = readRaw(shared, static_cast<u64>(offset), buffer, requested, count);
+    while (count < requested && R_SUCCEEDED(rc)) {
         const u64 position = static_cast<u64>(offset) + count;
         const u64 blockBase = position / BlockSize * BlockSize;
         Block* block = findBlock(shared, blockBase);

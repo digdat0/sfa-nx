@@ -1196,6 +1196,75 @@ size_t load_pack_recipes() {
   progress.show(1.0f, "STARTING THE GAME");
   return accepted;
 }
+
+// SFA-NX: the player's own recipes (the pipeline cache database the game writes as it plays), read from the
+// card in one piece and opened in memory read-only, like the pack's. Read in place, the load query walks
+// the index and fetches rows from all over the file, and the SD card VFS (switch/src/sqlite_vfs.cpp) caches
+// only 4 x 32 KiB, so a 22 MB database took ~90 MB of small card reads (~6 s, 2026-12-17 hardware log).
+// New recipes are still written to the card database by the writer thread, as before. False (nothing
+// loaded) when the copy cannot be made: the caller then reads the card database the original way.
+bool load_player_recipes(size_t& accepted) {
+  accepted = 0;
+  const auto t0 = std::chrono::steady_clock::now();
+  // Rows a run left in the write-ahead log (it did not close the database) go into the file first.
+  if (sqlite3_wal_checkpoint_v2(g_pipelineCacheDb, "main", SQLITE_CHECKPOINT_TRUNCATE, nullptr, nullptr) !=
+      SQLITE_OK) {
+    Log.warn("Pipeline cache: checkpoint failed ({}), read from the card", sqlite3_errmsg(g_pipelineCacheDb));
+    return false;
+  }
+  // The open connection's file: the card allows one native handle per file, so a second open would fail.
+  sqlite3_file* file = nullptr;
+  if (sqlite3_file_control(g_pipelineCacheDb, "main", SQLITE_FCNTL_FILE_POINTER, &file) != SQLITE_OK ||
+      file == nullptr || file->pMethods == nullptr) {
+    return false;
+  }
+  sqlite3_int64 size = 0;
+  if (file->pMethods->xFileSize(file, &size) != SQLITE_OK || size <= 100 || size > 0x7fffffff) {
+    return false;  // no database yet (or too large to read in one call)
+  }
+  auto* data = static_cast<unsigned char*>(sqlite3_malloc64(static_cast<sqlite3_uint64>(size)));
+  if (data == nullptr) {
+    Log.warn("Pipeline cache: no memory for a {} KiB copy, read from the card", size >> 10);
+    return false;
+  }
+  // One read: the VFS passes large reads straight to the card (sqlite_vfs.cpp read).
+  if (file->pMethods->xRead(file, data, static_cast<int>(size), 0) != SQLITE_OK) {
+    sqlite3_free(data);
+    return false;
+  }
+  // The file is in WAL mode (header bytes 18 and 19 = 2), which an in-memory database cannot open: mark
+  // the copy as a rollback-journal database (1). All rows are in the file after the checkpoint above.
+  data[18] = 1;
+  data[19] = 1;
+  sqlite3* db = nullptr;
+  if (sqlite3_open_v2(":memory:", &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_PRIVATECACHE, nullptr) != SQLITE_OK) {
+    sqlite3_free(data);
+    sqlite3_close(db);
+    return false;
+  }
+  // FREEONCLOSE: SQLite frees the copy when the database closes (or here, if this fails).
+  if (sqlite3_deserialize(db, "main", data, size, size,
+                          SQLITE_DESERIALIZE_READONLY | SQLITE_DESERIALIZE_FREEONCLOSE) != SQLITE_OK) {
+    Log.warn("Pipeline cache: could not open the copy in memory ({}), read from the card", sqlite3_errmsg(db));
+    sqlite3_close(db);
+    return false;
+  }
+  // prepare_pipeline_cache_db already checked the schema of the card database this is a copy of.
+  PackProgress progress;  // total 0 below: no boot screen updates (the bar is the pack's)
+  size_t done = 0;
+#ifdef AURORA_ENABLE_RMLUI
+  accepted += load_pack_entries<rmlui::PipelineConfig>(db, ShaderType::Rml, rmlui::RmlPipelineConfigVersion,
+                                                       progress, done, 0);
+#endif
+  accepted += load_pack_entries<clear::PipelineConfig>(db, ShaderType::Clear, clear::ClearPipelineConfigVersion,
+                                                       progress, done, 0);
+  accepted += load_pack_entries<gx::PipelineConfig>(db, ShaderType::GX, gx::GXPipelineConfigVersion, progress, done, 0);
+  sqlite3_close(db);
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+  Log.info("Pipeline cache: {} of {} recipes loaded from a {} KiB copy in memory in {} ms", accepted, done,
+           size >> 10, ms);
+  return true;
+}
 } // namespace
 #endif
 
@@ -1212,6 +1281,12 @@ static size_t load_pipeline_cache() {
 #ifdef __SWITCH__
   // SFA-NX: the shader pack's recipes first, then the player's own (load_pack_recipes).
   acceptedRows += load_pack_recipes();
+  // SFA-NX: the player's own from a copy in memory (load_player_recipes); the reads from the card below
+  // only when that copy cannot be made.
+  size_t playerRows = 0;
+  if (load_player_recipes(playerRows)) {
+    return acceptedRows + playerRows;
+  }
 #endif
 #ifdef AURORA_ENABLE_RMLUI
   acceptedRows += load_pipeline_cache_entries<rmlui::PipelineConfig>(ShaderType::Rml, rmlui::RmlPipelineConfigVersion);
