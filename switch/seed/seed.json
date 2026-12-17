@@ -1,41 +1,41 @@
 {
   "dksh": {
     "compiler_id": "a56565db5504fd71",
-    "shaders": 1327,
+    "shaders": 1328,
     "failed": 0,
     "modules": 0,
-    "binding_records": 1614,
-    "bytes": 5849099,
-    "sha256": "d5a7b284a3bbe3226d896da6135e2c101c0efedb5e3aab37e7693c6a86558f3e",
+    "binding_records": 1615,
+    "bytes": 5851031,
+    "sha256": "e20705611d73278fa3e0e5c3c9b244f93a16a7928f7bb5a51931cda92c234fec",
     "inputs": [
       {
         "path": "switch/seed/initial_dksh_cache.bin",
-        "bytes": 5841337,
+        "bytes": 5849099,
         "bad_crc": 0,
         "torn_bytes": 0,
-        "mtime": 1795918397.3170788
+        "mtime": 1796267249.9408884
       },
       {
         "path": "cache/deko/dksh_local.bin",
-        "bytes": 2285440,
+        "bytes": 2576504,
         "bad_crc": 0,
         "torn_bytes": 0,
-        "mtime": 1796179378.0
+        "mtime": 1797482690.0
       }
     ]
   },
   "pipelines": {
     "schema": 1,
-    "recipes": 10165,
-    "bytes": 42053632,
+    "recipes": 10275,
+    "bytes": 42504192,
     "inputs": [
       {
         "path": "switch/seed/initial_pipeline_cache.db",
-        "recipes": 9825
+        "recipes": 10165
       },
       {
         "path": "roms/cache/pipeline_cache_deko.db",
-        "recipes": 4057
+        "recipes": 5442
       }
     ]
   }
